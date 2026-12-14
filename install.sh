@@ -4,7 +4,7 @@
 #
 # Usage:
 #   curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | bash
-#   curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.1 bash
+#   curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.2 bash
 #
 # The plugin directory must match plugin.json's "name" (SimpleDeckyTDP-MSI-Claw)
 # because Decky Loader derives the plugin folder from that field.

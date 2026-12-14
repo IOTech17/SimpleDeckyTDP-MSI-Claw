@@ -1,0 +1,80 @@
+name: Upstream sync
+
+# Weekly check for a new aarron-lee/SimpleDeckyTDP release. A clean merge is
+# pushed to an "upstream-sync/<tag>" branch with a pull request and a CI run;
+# a conflicting merge opens an issue instead. Nothing is merged automatically.
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      UPSTREAM: https://github.com/aarron-lee/SimpleDeckyTDP.git
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find newest upstream release
+        id: find
+        run: |
+          git remote add upstream "$UPSTREAM"
+          git fetch --quiet upstream --tags
+          # Upstream tags look like v1.2.3; this fork's tags carry "+claw8ex.N".
+          tag=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+          echo "newest upstream tag: $tag"
+          if [ -z "$tag" ] || git merge-base --is-ancestor "$tag" HEAD; then
+            echo "already up to date"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          elif [ -n "$(gh pr list --state open --head "upstream-sync/$tag" --json number --jq '.[].number')" ] \
+            || [ -n "$(gh issue list --state open --search "\"Upstream SimpleDeckyTDP $tag\" in:title" --json number --jq '.[].number')" ]; then
+            echo "a pull request or issue for $tag is already open"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Merge upstream release
+        if: steps.find.outputs.tag != ''
+        env:
+          TAG: ${{ steps.find.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="upstream-sync/$TAG"
+          git switch -c "$branch"
+
+          open_issue() {
+            gh issue create --title "Upstream SimpleDeckyTDP $TAG needs a manual merge" --body "$1"
+          }
+
+          if ! git merge --no-edit "$TAG"; then
+            conflicts=$(git diff --name-only --diff-filter=U | sed 's/^/- /')
+            git merge --abort
+            open_issue "$(printf 'Merging %s conflicts in:\n\n%s\n\nMerge it locally: `git fetch upstream --tags && git merge %s`.' "$TAG" "$conflicts" "$TAG")"
+            exit 0
+          fi
+
+          # GITHUB_TOKEN cannot push changes to workflow files; such merges
+          # (and a disabled "Actions can create pull requests" setting) are
+          # reported as an issue instead of failing silently.
+          if ! git push --force origin "$branch" \
+            || ! gh pr create --base main --head "$branch" \
+                 --title "Merge upstream SimpleDeckyTDP $TAG" \
+                 --body "Automated merge of upstream release $TAG. CI was started on this branch; also test on a Claw before releasing."; then
+            open_issue "$(printf 'The merge of %s is clean but could not be pushed or opened as a pull request (workflow-file changes need a personal token, or Settings > Actions > "Allow GitHub Actions to create pull requests" is off). Merge it locally: `git fetch upstream --tags && git merge %s`.' "$TAG" "$TAG")"
+            exit 0
+          fi
+          gh workflow run ci.yml --ref "$branch"

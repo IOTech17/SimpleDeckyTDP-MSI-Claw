@@ -10,22 +10,12 @@ WHAT IS IMPLEMENTED HERE
 * Battery reporting: percentage, status, energy_now/full, power draw and cycle
   count from ``/sys/class/power_supply``. The Claw has an 80 Wh 4-cell
   Li-polymer pack; nothing in the reporting is size dependent.
-* Capability probing for fan and RGB so the UI can hide controls the EC does not
-  expose.
+* A capability summary for logs and bug reports. Fan curves, the platform
+  profile and firmware power limits live in ``msi_wmi.py`` (msi-wmi-platform
+  driver), the joystick lighting in ``msi_rgb.py`` (hid-msi driver), and the
+  features built on them in ``claw_features.py``.
 
 WHAT IS NOT IMPLEMENTED, AND WHY
-* FAN CURVES. The fan is driven by the embedded controller and configured in
-  MSI Center on Windows. Whether the EC exposes ``pwm1``/``pwm1_enable`` through
-  ``/sys/class/hwmon`` on this BIOS is unverified. ``fan_pwm_paths()`` probes for
-  it; when nothing is found ``supports_fan_control()`` returns False and the
-  plugin leaves the fan to the EC. A blind pwm write on an unknown EC is how
-  handhelds get cooked, so this module never writes fan or LED attributes; it
-  only reports what it finds.
-* RGB. The Claw has RGB on the ABXY buttons and the analog-stick rings. MSI
-  Center is the documented control surface. On Linux this normally appears as
-  ``/sys/class/leds/*:rgb:*`` (multicolor class) or through a vendor HID driver.
-  ``rgb_led_paths()`` probes the LED class; if empty, lighting must be set in MSI
-  Center and this module returns False rather than writing unknown HID reports.
 * BYPASS CHARGING. MSI Center's bypass mode runs from AC without charging the
   pack. There is no generic Linux attribute for it. Some MSI laptops expose it
   through ACPI-WMI, but the Claw's WMI GUIDs are not confirmed, so
@@ -42,6 +32,7 @@ import glob
 import os
 
 import decky_plugin
+from devices import msi_rgb, msi_wmi
 
 # ---------------------------------------------------------------------------
 # Identity
@@ -60,73 +51,13 @@ BATTERY_WH = 80.0
 BATTERY_CELLS = 4
 
 # ---------------------------------------------------------------------------
-# Fan / thermal
+# Fan / RGB (implemented in msi_wmi.py / msi_rgb.py)
 # ---------------------------------------------------------------------------
-# The Claw's cooling is rear intake, top exhaust, with six screws on the back.
-# The EC owns the curve. These probes only report what Linux can actually see.
-FAN_HWMON_NAME_HINTS = ["msi", "ec", "claw", "panther"]
-FAN_PWM_ATTRIBUTES = ["pwm1", "pwm2"]
-FAN_PWM_ENABLE_ATTRIBUTES = ["pwm1_enable", "pwm2_enable"]
-
-def fan_hwmon_paths():
-  """Return hwmon directories whose name looks like the Claw's EC."""
-  paths = []
-  for hwmon in glob.glob('/sys/class/hwmon/hwmon*'):
-    try:
-      with open(os.path.join(hwmon, 'name'), 'r') as file:
-        name = file.read().strip().lower()
-    except Exception:
-      continue
-    if any(hint in name for hint in FAN_HWMON_NAME_HINTS):
-      paths.append(hwmon)
-  return paths
-
-def fan_pwm_paths():
-  """Return writable pwmN files exposed by the EC, if any."""
-  writable = []
-  for hwmon in fan_hwmon_paths():
-    for attribute in FAN_PWM_ATTRIBUTES:
-      path = os.path.join(hwmon, attribute)
-      try:
-        if os.path.exists(path) and os.access(path, os.W_OK):
-          writable.append(path)
-      except Exception:
-        continue
-  return writable
-
 def supports_fan_control():
-  """True only when the EC exposes a writable PWM channel.
-
-  On shipping Claw 8 EX AI+ firmware this is expected to be False; the fan
-  curve lives in the EC and is configured through MSI Center on Windows.
-  """
-  return len(fan_pwm_paths()) > 0
-
-# ---------------------------------------------------------------------------
-# RGB / lighting
-# ---------------------------------------------------------------------------
-# Expected zones on the Claw 8 EX AI+: ABXY button lighting and the two
-# analog-stick rings. The original fork exposed three zones through a vendor
-# hid driver; the Claw does not use that driver, so this probe looks at the
-# standard multicolor LED class instead.
-RGB_ZONE_HINTS = ["rgb", "msi", "claw", "abxy", "stick"]
-
-def rgb_led_paths():
-  """Return multicolor LED class directories that could be Claw lighting."""
-  paths = []
-  for led in glob.glob('/sys/class/leds/*'):
-    name = os.path.basename(led).lower()
-    if any(hint in name for hint in RGB_ZONE_HINTS):
-      paths.append(led)
-  return paths
+  return msi_wmi.supports_fan_curve()
 
 def supports_rgb_control():
-  """True only when a multicolor LED zone is writable from Linux."""
-  for led in rgb_led_paths():
-    intensity = os.path.join(led, 'multi_intensity')
-    if os.path.exists(intensity) and os.access(intensity, os.W_OK):
-      return True
-  return False
+  return msi_rgb.get_state() is not None
 
 # ---------------------------------------------------------------------------
 # Charging
@@ -225,9 +156,9 @@ def get_msi_center_status():
       '/sys/devices/virtual/powercap/intel-rapl-mmio/intel-rapl-mmio:0/constraint_0_power_limit_uw'
     ),
     'workaround': (
-      'Set fan curves, RGB and bypass charging in MSI Center on Windows; '
-      'TDP, EPP, charge limit and battery reporting are handled by this plugin '
-      'through sysfs while running SteamOS.'
+      'Bypass charging needs MSI Center on Windows; TDP, EPP, fans, performance '
+      'mode, joystick lighting, charge limit and battery reporting are handled '
+      'by this plugin through sysfs.'
     ),
   }
 

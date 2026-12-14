@@ -14,6 +14,7 @@ import AdvancedOptions from "./components/molecules/AdvancedOptions";
 import OtaUpdates from "./components/molecules/OtaUpdates";
 import ErrorBoundary from "./components/ErrorBoundary";
 import PowerControl from "./components/molecules/PowerControl";
+import ClawPanel from "./components/molecules/ClawPanel";
 import { DeckySection } from "./components/atoms/DeckyFrontendLib";
 import { useIsDesktop } from "./hooks/desktopHooks";
 import { AdvancedOptionsEnum } from "./backend/utils";
@@ -46,6 +47,7 @@ const App: FC = memo(({}) => {
             {gpuControlEnabled && <Gpu />}
           </DeckySection>
           <PowerControl />
+          {!isDesktop && <ClawPanel />}
           {tdpControlEnabled && (
             <>
               <TdpRange />

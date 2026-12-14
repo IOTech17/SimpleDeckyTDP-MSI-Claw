@@ -4,6 +4,7 @@ permissions:
   contents: read
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches:
@@ -52,5 +53,5 @@ jobs:
 
       - name: Shell scripts
         run: |
-          bash -n install.sh
-          shellcheck -S warning install.sh
+          bash -n install.sh scripts/claw-diagnose.sh
+          shellcheck -S warning install.sh scripts/claw-diagnose.sh

@@ -30,10 +30,11 @@ class TmpDirTestCase(unittest.TestCase):
   def tearDown(self):
     shutil.rmtree(self.tmp, ignore_errors=True)
 
-  def as_device(self, name):
-    patcher = mock.patch.object(device_utils, 'DEVICE_NAME', name)
-    patcher.start()
-    self.addCleanup(patcher.stop)
+  def as_device(self, name, board=''):
+    for attribute, value in [('DEVICE_NAME', name), ('BOARD_NAME', board)]:
+      patcher = mock.patch.object(device_utils, attribute, value)
+      patcher.start()
+      self.addCleanup(patcher.stop)
 
 
 class DeviceDetectionTest(TmpDirTestCase):
@@ -41,6 +42,14 @@ class DeviceDetectionTest(TmpDirTestCase):
     for name in ['Claw 8 EX AI+ CG3EM', 'Claw 8 EX AI+', 'MS-1T81 CG3EM']:
       self.as_device(name)
       self.assertTrue(device_utils.is_msi_claw_8_ex_ai(), name)
+
+  def test_detects_by_board_name(self):
+    self.as_device('Some Future Product Name', board='MS-1T91')
+    self.assertTrue(device_utils.is_msi_claw_8_ex_ai())
+
+  def test_detects_retail_launch_pack(self):
+    self.as_device('Claw 8 EX AI+ CG3EM Launch Pack', board='MS-1T91')
+    self.assertTrue(device_utils.is_msi_claw_8_ex_ai())
 
   def test_does_not_match_lunar_lake_claw(self):
     self.as_device('Claw 8 AI+ A2VM')
@@ -83,6 +92,10 @@ class RaplWriteTest(TmpDirTestCase):
       patcher.start()
       self.addCleanup(patcher.stop)
     cpu_utils._msr_write_warned = False
+    # Never touch a real MSI firmware interface, even when run on a Claw.
+    patcher = mock.patch.object(cpu_utils.msi_wmi, 'FW_ATTR_DIR', os.path.join(self.tmp, 'no-fw'))
+    patcher.start()
+    self.addCleanup(patcher.stop)
 
   def values(self):
     return {key: int(stubs.read(path)) for key, path in self.paths.items()}
@@ -97,25 +110,46 @@ class RaplWriteTest(TmpDirTestCase):
     cpu_utils.set_msi_power_limits(1)
     self.assertEqual(set(self.values().values()), {8_000_000})
 
-  def write_order(self, tdp):
-    order = []
+  def assert_pl1_never_exceeds_pl2(self, start, target_tdp, burst=None):
+    for domain in ('mmio', 'msr'):
+      stubs.write(self.paths[(domain, 0)], start[0] * 1_000_000)
+      stubs.write(self.paths[(domain, 1)], start[1] * 1_000_000)
     real_write = cpu_utils.write_sysfs_int
+    violations = []
 
-    def recording_write(path, value, log_errors=True):
-      order.append(path)
-      return real_write(path, value, log_errors)
+    def checking_write(path, value, log_errors=True):
+      result = real_write(path, value, log_errors)
+      for domain in ('mmio', 'msr'):
+        if int(stubs.read(self.paths[(domain, 0)])) > int(stubs.read(self.paths[(domain, 1)])):
+          violations.append((domain, path, value))
+      return result
 
-    with mock.patch.object(cpu_utils, 'write_sysfs_int', side_effect=recording_write):
-      cpu_utils.set_msi_power_limits(tdp)
-    return order
+    settings = {'burstEnabled': burst is not None, 'burstLimit': burst}
+    with mock.patch.object(cpu_utils, 'write_sysfs_int', side_effect=checking_write), \
+         mock.patch.object(cpu_utils.claw_features, 'get_settings', return_value=settings):
+      cpu_utils.set_msi_power_limits(target_tdp)
+    self.assertEqual(violations, [], f'start={start} tdp={target_tdp} burst={burst}')
 
-  def test_raising_writes_pl2_before_pl1(self):
-    order = self.write_order(30)
-    self.assertLess(order.index(self.paths[('mmio', 1)]), order.index(self.paths[('mmio', 0)]))
+  def test_pl1_never_exceeds_pl2_during_writes(self):
+    for start in [(25, 37), (8, 8), (35, 35), (10, 45), (30, 30)]:
+      for tdp in [8, 15, 25, 33, 35]:
+        for burst in [None, 9, 20, 45]:
+          self.assert_pl1_never_exceeds_pl2(start, tdp, burst)
 
-  def test_lowering_writes_pl1_before_pl2(self):
-    order = self.write_order(10)
-    self.assertLess(order.index(self.paths[('mmio', 0)]), order.index(self.paths[('mmio', 1)]))
+  def test_burst_limit_sets_pl2(self):
+    with mock.patch.object(cpu_utils.claw_features, 'get_settings',
+                           return_value={'burstEnabled': True, 'burstLimit': 40}):
+      cpu_utils.set_msi_power_limits(15)
+    values = self.values()
+    self.assertEqual(values[('mmio', 0)], 15_000_000)
+    self.assertEqual(values[('mmio', 1)], 40_000_000)
+    self.assertEqual(values[('msr', 1)], 40_000_000)
+
+  def test_burst_limit_never_below_tdp(self):
+    with mock.patch.object(cpu_utils.claw_features, 'get_settings',
+                           return_value={'burstEnabled': True, 'burstLimit': 10}):
+      cpu_utils.set_msi_power_limits(20)
+    self.assertEqual(self.values()[('mmio', 1)], 20_000_000)
 
   def test_locked_msr_is_reported_once_and_mmio_result_returned(self):
     real_write = cpu_utils.write_sysfs_int
@@ -236,17 +270,19 @@ class UpstreamSettingsImportTest(TmpDirTestCase):
 
 
 class SmartBoostTest(TmpDirTestCase):
-  # 2 P-cores, 8 E-cores, 4 LP E-cores, as on the Claw 8 EX AI+
-  LAYOUT = {**{cpu: 2_000_000 for cpu in range(0, 2)},
-            **{cpu: 1_600_000 for cpu in range(2, 10)},
-            **{cpu: 1_000_000 for cpu in range(10, 14)}}
+  # Real MSI Claw 8 EX AI+ values: cpu -> (base, cpuinfo_max) in kHz
+  LAYOUT = {**{cpu: (1_900_000, 4_700_000) for cpu in range(0, 2)},
+            **{cpu: (1_600_000, 3_600_000) for cpu in range(2, 10)},
+            **{cpu: (1_500_000, 3_100_000) for cpu in range(10, 14)}}
 
   def setUp(self):
     super().setUp()
     self.as_device(CLAW)
-    for cpu, base in self.LAYOUT.items():
+    for cpu, (base, max_khz) in self.LAYOUT.items():
       stubs.write(self.cpufreq(cpu, 'base_frequency'), base)
-      stubs.write(self.cpufreq(cpu, 'scaling_max_freq'), 4_700_000)
+      stubs.write(self.cpufreq(cpu, 'cpuinfo_max_freq'), max_khz)
+      stubs.write(self.cpufreq(cpu, 'cpuinfo_min_freq'), 400_000)
+      stubs.write(self.cpufreq(cpu, 'scaling_max_freq'), max_khz)
     for target, kwargs in [
       ('cpufreq_path', {'side_effect': self.cpufreq}),
       ('get_online_cpus', {'return_value': list(self.LAYOUT)}),
@@ -271,12 +307,31 @@ class SmartBoostTest(TmpDirTestCase):
 
   def test_three_core_classes_detected(self):
     self.assertEqual([len(group) for group in smart_boost.get_cpu_classes()], [2, 8, 4])
+    with mock.patch.object(smart_boost.os.path, 'exists', return_value=True), \
+         mock.patch.object(smart_boost.device_utils, 'is_intel', return_value=True):
+      self.assertTrue(smart_boost.supports_smart_boost())
 
-  def test_smart_caps_then_full_uncaps(self):
+  def test_caps_are_relative_to_each_class_maximum(self):
     smart_boost.set_smart_boost_caps(True)
-    self.assertEqual(self.max_freqs(), [3_400_000] * 2 + [2_400_000] * 8 + [1_800_000] * 4)
+    self.assertEqual(self.max_freqs(), [3_400_000] * 2 + [2_500_000] * 8 + [1_800_000] * 4)
+
+  def test_full_removes_caps_with_unbounded_request(self):
+    # Not cpuinfo_max_freq: with turbo off that is the base clock and would
+    # stick once turbo is enabled again.
+    smart_boost.set_smart_boost_caps(True)
     smart_boost.set_smart_boost_caps(False)
     self.assertEqual(set(self.max_freqs()), {smart_boost.UNCAPPED_KHZ})
+
+  def test_uncaps_even_if_flag_was_lost(self):
+    smart_boost.set_smart_boost_caps(True)
+    self.saved.clear()  # e.g. "Reset plugin settings" while Smart was active
+    smart_boost.set_smart_boost_caps(False)
+    self.assertEqual(set(self.max_freqs()), {smart_boost.UNCAPPED_KHZ})
+
+  def test_full_leaves_unrelated_limits_alone(self):
+    stubs.write(self.cpufreq(0, 'scaling_max_freq'), 2_000_000)  # set by another tool
+    smart_boost.set_smart_boost_caps(False)
+    self.assertEqual(self.max_freqs()[0], 2_000_000)
 
 
 if __name__ == '__main__':

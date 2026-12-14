@@ -21,10 +21,7 @@ class Devices(Enum):
   STEAM_DECK_OLED = "Galileo"
   # MSI Claw 8 AI+ (Lunar Lake / Arc 140V). Kept for upstream compatibility.
   MSI_CLAW_8_AI ="Claw 8 AI+ A2VM"
-  # MSI Claw 8 EX AI+ (Panther Lake / Arc B390 "Xe3"), project model CG3EM.
-  # DMI product_name on shipping units is not confirmed yet, so detection
-  # matches several substrings. Override with the env var
-  # MSI_CLAW_DMI_SUBSTRING if a retail unit reports something else.
+  # MSI Claw 8 EX AI+ (Panther Lake / Arc B390), model CG3EM.
   MSI_CLAW_8_EX_AI = "Claw 8 EX AI+"
   MSI_CLAW_8_EX_AI_MODEL = "CG3EM"
 
@@ -112,14 +109,25 @@ def is_msi_claw_ai():
     return True
   return False
 
-def msi_claw_dmi_substrings():
-  """DMI product_name substrings that identify a Claw 8 EX AI+ (CG3EM).
+# DMI board_name of the Claw 8 EX AI+ mainboard (verified on a retail CG3EM,
+# product_name "Claw 8 EX AI+ CG3EM Launch Pack"). InputPlumber matches on it too.
+MSI_CLAW_8_EX_AI_BOARDS = ["MS-1T91"]
 
-  The first three are the strings this project expects. The env override
-  exists because the retail DMI string has not been verified on hardware
-  yet; run `cat /sys/devices/virtual/dmi/id/product_name` on the device
-  and set MSI_CLAW_DMI_SUBSTRING if it differs.
-  """
+BOARD_NAME = None
+
+def get_board_name():
+  global BOARD_NAME
+
+  if BOARD_NAME is None:
+    try:
+      with open("/sys/devices/virtual/dmi/id/board_name", "r") as file:
+        BOARD_NAME = file.read().strip()
+    except Exception:
+      BOARD_NAME = ''
+  return BOARD_NAME
+
+def msi_claw_dmi_substrings():
+  """DMI product_name substrings that identify a Claw 8 EX AI+."""
   substrings = [
     Devices.MSI_CLAW_8_EX_AI.value,          # "Claw 8 EX AI+"
     Devices.MSI_CLAW_8_EX_AI_MODEL.value,    # "CG3EM"
@@ -131,7 +139,9 @@ def msi_claw_dmi_substrings():
   return substrings
 
 def is_msi_claw_8_ex_ai():
-  """True on the MSI Claw 8 EX AI+ (Panther Lake, CG3EM)."""
+  """True on the MSI Claw 8 EX AI+ (Panther Lake), by product or board name."""
+  if get_board_name() in MSI_CLAW_8_EX_AI_BOARDS:
+    return True
   device_name = get_device_name()
   if not device_name:
     return False

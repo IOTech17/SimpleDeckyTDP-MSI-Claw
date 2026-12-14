@@ -9,9 +9,11 @@ on:
     branches:
       - "main"
       - "dev"
-      - "claw8ex"
     tags:
       - "v*.*.*"
+
+env:
+  DECKY_CLI_VERSION: "0.0.8"
 
 jobs:
   build_plugin:
@@ -41,7 +43,8 @@ jobs:
       - name: Download Decky Plugin CLI
         run: |
           mkdir $(pwd)/cli
-          curl -L -o $(pwd)/cli/decky "https://github.com/SteamDeckHomebrew/cli/releases/latest/download/decky-linux-x86_64"
+          # Pinned so a new CLI release cannot silently change the package layout.
+          curl -fL -o $(pwd)/cli/decky "https://github.com/SteamDeckHomebrew/cli/releases/download/${DECKY_CLI_VERSION}/decky-linux-x86_64"
           chmod +x $(pwd)/cli/decky
 
       - name: Build plugin

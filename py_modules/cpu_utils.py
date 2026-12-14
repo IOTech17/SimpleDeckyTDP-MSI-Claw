@@ -6,7 +6,8 @@ import plugin_timeout
 import advanced_options
 from time import sleep
 from advanced_options import LegionGoSettings, RogAllySettings
-from devices import lenovo, rog_ally, steam_deck
+from devices import lenovo, rog_ally, steam_deck, msi_wmi
+import claw_features
 from plugin_settings import set_setting, get_saved_settings
 import device_utils
 import ryzenadj
@@ -357,12 +358,15 @@ def get_intel_tdp_limits():
     max_tdp = get_intel_max_tdp()
 
   if device_utils.is_msi_claw_8_ex_ai():
-    # MSI Claw 8 EX AI+: fixed 8-35 W firmware envelope. The saved value is
-    # ignored here on purpose: a value saved on another device (up to 40 W)
-    # must never widen the slider past what the Claw's EC allows.
-    return [MSI_CLAW_MIN_TDP, MSI_CLAW_MAX_TDP]
+    # MSI Claw 8 EX AI+: the range declared by the firmware (PL1 8-35 W),
+    # or the same range hard-coded if the MSI driver is missing. The saved
+    # value is ignored on purpose so it can never widen the slider.
+    return list(claw_tdp_range())
 
   return [min_tdp, max_tdp]
+
+def claw_tdp_range():
+  return msi_wmi.fw_attr_limits(msi_wmi.PL1_ATTR) or (MSI_CLAW_MIN_TDP, MSI_CLAW_MAX_TDP)
 
 def clamp_tdp_for_device(tdp):
   """Clamp a requested TDP to the device's safe envelope."""
@@ -372,7 +376,8 @@ def clamp_tdp_for_device(tdp):
     return None
 
   if device_utils.is_msi_claw_8_ex_ai():
-    return max(MSI_CLAW_MIN_TDP, min(MSI_CLAW_MAX_TDP, requested))
+    low, high = claw_tdp_range()
+    return max(low, min(high, requested))
 
   return requested
 
@@ -474,26 +479,36 @@ def read_sysfs_int(path):
   except Exception:
     return None
 
-def write_rapl_domain(pl1_path, pl2_path, value_uw, log_errors=True):
-  """Set PL1 and PL2 of one RAPL domain to value_uw.
+def write_rapl_domain(pl1_path, pl2_path, pl1_uw, pl2_uw, log_errors=True):
+  """Set PL1 and PL2 of one RAPL domain (pl2_uw must be >= pl1_uw).
 
-  When raising the limit PL2 is written first, when lowering PL1 is written
-  first, so PL1 never sits above PL2 between the two writes.
+  PL2 is written first only when the new PL1 is above the current PL2, so PL1
+  never exceeds PL2 between the two writes.
   """
-  current_pl1 = read_sysfs_int(pl1_path)
-  if current_pl1 is not None and value_uw > current_pl1:
-    order = [pl2_path, pl1_path]
+  current_pl2 = read_sysfs_int(pl2_path)
+  if current_pl2 is not None and pl1_uw > current_pl2:
+    order = [(pl2_path, pl2_uw), (pl1_path, pl1_uw)]
   else:
-    order = [pl1_path, pl2_path]
+    order = [(pl1_path, pl1_uw), (pl2_path, pl2_uw)]
 
-  results = {path: write_sysfs_int(path, value_uw, log_errors) for path in order}
+  results = {path: write_sysfs_int(path, value, log_errors) for path, value in order}
   return results[pl1_path]
 
 def set_msi_power_limits(tdp):
-  """Apply the chosen TDP to both RAPL domains on the MSI Claw 8 EX AI+.
+  """Apply the chosen TDP on the MSI Claw 8 EX AI+.
 
-  Returns True when the MMIO PL1 write succeeded (or, if the MMIO domain is
-  missing, when the MSR PL1 write succeeded).
+  PL1 = TDP; PL2 = the custom burst limit if enabled, else the TDP.
+
+  Measured on a retail unit (all-core load, 75 s): in the firmware shift
+  modes the EC holds the MMIO PL1 at its own value (25 W in "balanced") and
+  ignores the firmware PPT values, so TDPs above it had no effect. In the
+  "custom" (MANUAL) shift mode the EC lifts its ceiling to 35/45 W, and the
+  RAPL writes are then enforced exactly (15.0 W and 30.0 W measured). So the
+  plugin selects "custom" while it controls TDP, mirrors the limits into the
+  firmware PPT attributes, and writes both RAPL domains (the hardware obeys
+  the lower of the two).
+
+  Returns True when PL1 was applied through at least one interface.
   """
   global _msr_write_warned
 
@@ -501,11 +516,21 @@ def set_msi_power_limits(tdp):
   if tdp is None:
     return False
 
-  value_uw = tdp * MICROWATTS_PER_WATT
+  pl2 = claw_features.burst_limit_for(tdp)
+
+  claw_features.ensure_custom_profile()
+
+  if msi_wmi.supports_fw_tdp():
+    written = msi_wmi.set_fw_tdp(tdp, pl2)
+    if written:
+      tdp, pl2 = written
+
+  pl1_uw = tdp * MICROWATTS_PER_WATT
+  pl2_uw = pl2 * MICROWATTS_PER_WATT
 
   mmio_present = os.path.exists(MSI_MMIO_PL1_PATH)
-  mmio_ok = write_rapl_domain(MSI_MMIO_PL1_PATH, MSI_MMIO_PL2_PATH, value_uw)
-  msr_ok = write_rapl_domain(MSI_MSR_PL1_PATH, MSI_MSR_PL2_PATH, value_uw, log_errors=False)
+  mmio_ok = write_rapl_domain(MSI_MMIO_PL1_PATH, MSI_MMIO_PL2_PATH, pl1_uw, pl2_uw)
+  msr_ok = write_rapl_domain(MSI_MSR_PL1_PATH, MSI_MSR_PL2_PATH, pl1_uw, pl2_uw, log_errors=False)
 
   if not msr_ok and os.path.exists(MSI_MSR_PL1_PATH) and not _msr_write_warned:
     # Firmware can lock MSR_PKG_POWER_LIMIT. TDP values above the locked
@@ -517,7 +542,11 @@ def set_msi_power_limits(tdp):
       'TDP values above it may not take effect.'
     )
 
-  return mmio_ok if mmio_present else msr_ok
+  # PL1 is enforced by RAPL; the firmware value alone does not apply it.
+  applied = msr_ok or (mmio_ok if mmio_present else False)
+  if applied:
+    claw_features.record_applied_tdp(tdp)
+  return applied
 
 def execute_tdp_command(tdp, tdp_path):
   if device_utils.is_msi_claw_8_ex_ai():

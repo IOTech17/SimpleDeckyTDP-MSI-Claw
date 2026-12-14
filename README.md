@@ -4,7 +4,7 @@
 
 SimpleDeckyTDP-MSI-Claw is a Decky Loader plugin for the **MSI Claw 8 EX AI+** (model CG3EM: Intel Panther Lake "Arc G3 Extreme", 2 P + 8 E + 4 LP E-cores, Arc B390 iGPU, 80 Wh battery). It is [aarron-lee/SimpleDeckyTDP](https://github.com/aarron-lee/SimpleDeckyTDP) **v1.0.8** with the MSI Claw port from [Elloes/msi-claw-8-ex-ai-steamos-setup](https://github.com/Elloes/msi-claw-8-ex-ai-steamos-setup) merged on top. It keeps upstream's BSD 3-Clause license and is not affiliated with upstream or MSI.
 
-Current version: **1.0.8+claw8ex.1**. The git history is upstream's history, so later upstream releases can be merged directly.
+Current version: **1.0.8+claw8ex.2**. The git history is upstream's history, so later upstream releases can be merged directly.
 
 ## What the port changes
 
@@ -12,25 +12,34 @@ Only the MSI Claw 8 EX AI+ is affected. On every other device the plugin behaves
 
 | Area | Upstream SimpleDeckyTDP on Intel | This port on the Claw 8 EX AI+ |
 |---|---|---|
-| TDP slider | 3 W to firmware max (capped at 40 W) | **8-35 W** (MSI's PL1 range), backend clamps every write |
-| RAPL writes | one domain (MMIO, or MSR if MMIO is missing) | **both MMIO and MSR** domains, PL1 = PL2 = chosen TDP, ordered so PL1 never exceeds PL2 |
-| CPU boost | on/off toggle | **Off / Smart / Full**. Smart caps P / E / LP E-cores at 3.4 / 2.4 / 1.8 GHz so E-cores do not eat the iGPU's power budget |
+| TDP slider | 3 W to firmware max (capped at 40 W) | **8-35 W**, read from MSI's firmware (`ppt_pl1_spl`) when the `msi-wmi-platform` driver is loaded; the backend clamps every write |
+| Power limits | RAPL, one domain (MMIO, or MSR if MMIO is missing) | MSI **custom** shift mode + firmware PPT limits + **both** RAPL domains, ordered so PL1 never exceeds PL2 (see below) |
+| Burst limit | - | Optional **PL2** above the TDP (9-45 W) for short loads; off means PL2 = TDP |
+| CPU boost | on/off toggle | **Off / Smart / Full**. Smart caps P / E / LP E-cores at 72 / 70 / 58 % of each class's max clock (3.4 / 2.5 / 1.8 GHz on the CG3EM) so E-cores do not eat the iGPU's power budget |
+| Fans | - | **Auto / Quiet / Cool**. Presets derived from MSI's own curve: Quiet lowers the cool end but keeps MSI's values for the two hottest points; Cool raises every point |
+| Performance mode | - | MSI's Eco / Balanced / Comfort / Sport modes, offered only when "Enable TDP Controls" is off (the plugin needs "custom" for its own TDP) |
+| Joystick lighting | - | On/off, effect, colour, speed, brightness (hid-msi driver) |
+| Conflict warnings | - | The panel warns when another tool (Handheld Daemon, upstream SimpleDeckyTDP, Steam's TDP limit, ...) overrides the TDP, fans or mode |
 | Default EPP | upstream default | `balance_power` |
 | Battery charge limit | disabled | **50-100 %** in Advanced Options, shown only if the battery exposes a writable `charge_control_end_threshold` |
-| Detection | - | DMI `product_name` containing `Claw 8 EX AI`, `Claw 8 EX AI+` or `CG3EM` (logged at every start) |
+| Detection | - | DMI `board_name` `MS-1T91`, or `product_name` containing `Claw 8 EX AI`, `Claw 8 EX AI+` or `CG3EM` (logged at every start) |
+
+The Claw controls (burst, fans, mode, lighting) are in the **MSI Claw** section below Power Control. Each control appears only if the kernel exposes it; the Bazzite / OGC kernels include both drivers.
 
 Notes:
 
+- **Why "custom" mode.** Measured on a retail unit under an all-core load: in MSI's own modes the embedded controller holds the power limit at the mode's value (25 W in Balanced), whatever is written to the firmware limits. In custom mode it lifts its ceiling, and the plugin's limits are enforced exactly (15.0 W and 30.0 W measured at 15 W and 30 W).
 - Smart boost appears only on an Intel CPU with exactly three core classes and needs CPU boost support. CPU controls appear with "Enable Manual CPU Controls" in Advanced Options.
 - Use the `powersave` governor with Smart. Under `performance` the caps act as fixed clocks.
 - If the firmware locks the MSR power limit, the plugin logs a single warning: TDP values above the locked limit then have no effect.
+- Fan presets are derived from the firmware curve captured the first time (checked against the known MS-1T91 curve, so a leftover custom curve is never taken as MSI's). Uninstalling the plugin or choosing Auto returns the fans to the firmware.
+- Lighting changes are saved to the controller's flash by the driver, so the plugin writes only what changed and waits until you stop moving a slider. It never changes the lighting on its own.
 - On first start, settings from an installed upstream SimpleDeckyTDP are imported once (never again, including after "Reset plugin settings").
 
-### Not supported (MSI Center is Windows-only)
+### Not supported
 
-- **Fan curve**: the fan is controlled by the embedded controller. The plugin never writes fan or LED attributes.
-- **RGB**: not controlled.
 - **Bypass charging**: no Linux interface. Use the charge limit instead.
+- **ABXY lighting**: the driver exposes only the joystick rings.
 
 ## Install (Bazzite, SteamOS, CachyOS, ...)
 
@@ -45,7 +54,7 @@ curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/
 A specific version:
 
 ```bash
-curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.1 bash
+curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.2 bash
 ```
 
 The script downloads the release zip, checks it, installs it to `~/homebrew/plugins/SimpleDeckyTDP-MSI-Claw` and restarts Decky. The plugin appears in Decky as **SimpleDeckyTDP-MSI-Claw**. Updates can also be installed from the plugin's System Info section, which follows this repository's releases.
@@ -68,6 +77,12 @@ sudo systemctl restart plugin_loader.service
 ```
 
 ## Troubleshooting
+
+**Diagnostic report.** A read-only script (no root, no serial numbers or network addresses) prints everything needed for a bug report: firmware limits, RAPL, mode, fans, lighting, battery, services that may also control power, and the plugin log.
+
+```bash
+curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/scripts/claw-diagnose.sh | bash
+```
 
 **TDP changes do nothing.** Check that the limits change when you move the slider, and that no other daemon is rewriting them:
 
@@ -96,6 +111,8 @@ Releases are built by `.github/workflows/release.yml` with the [Decky CLI](https
 
 ### Merging a new upstream release
 
+A weekly workflow (`.github/workflows/upstream-sync.yml`) merges a new upstream release tag into an `upstream-sync/<tag>` branch, opens a pull request and starts CI on it. If the merge conflicts, or cannot be pushed, it opens an issue instead. Dependabot keeps the GitHub Actions and minor npm versions current; the Decky CLI used for releases is pinned in `release.yml`. By hand:
+
 ```bash
 git remote add upstream https://github.com/aarron-lee/SimpleDeckyTDP.git
 git fetch upstream --tags
@@ -105,10 +122,6 @@ git merge v1.0.9   # resolve conflicts, then run the checks above
 ## About the Elloes "fix pack"
 
 The Elloes repository also ships `fixpack/msi-claw-apply-fixes.sh`, a system-level script (firmware pin, systemd units, gamescope config). It is **not** included here. A review found that, among other things, its systemd units point at `/root/...` and never run, `--revert` does not remove what it installed, its plugin-install step cannot succeed, and its display-firmware pin cannot take effect on Bazzite. Details are in [docs/fixpack-review.md](docs/fixpack-review.md). The plugin does not need it.
-
----
-
-The rest of this file is upstream's README.
 
 ---
 

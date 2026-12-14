@@ -1,3 +1,4 @@
+import asyncio
 import ac_power
 import decky_plugin
 import plugin_update
@@ -17,7 +18,11 @@ import device_utils
 from devices import lenovo
 from devices import msi_claw
 import charge_limit
+import claw_features
 import i18n
+
+# Delay before re-applying fan/profile settings after resume (EC resets late).
+CLAW_RESUME_DELAY_S = 4
 
 class Plugin:
 
@@ -177,6 +182,12 @@ class Plugin:
     if device_utils.is_legion_go():
       lenovo.invalidate_platform_profile_cache()
       lenovo.wait_for_wmi_ready(timeout_seconds=10)
+    # The EC may reset the fan curve and shift mode during suspend. It does so
+    # late, so re-apply after a delay (as Handheld Daemon does); TDP is
+    # re-applied by the frontend's resume handler.
+    if claw_features.is_supported():
+      claw_features.forget_applied_tdp()
+      asyncio.get_running_loop().call_later(CLAW_RESUME_DELAY_S, claw_features.apply_saved)
     decky_plugin.logger.info(f'main#on_resume complete')
 
   async def persist_cpu_boost(self, cpuBoost, gameId, smartBoost = False):
@@ -284,18 +295,64 @@ class Plugin:
       decky_plugin.logger.error(f'main#get_device_capabilities {e}')
       return None
 
+  # --- MSI Claw 8 EX AI+ panel ----------------------------------------------
+  async def get_claw_state(self):
+    try:
+      return claw_features.get_state()
+    except Exception as e:
+      decky_plugin.logger.error(f'main#get_claw_state {e}')
+      return {'supported': False}
+
+  async def set_claw_burst(self, enabled: bool, limit, tdp):
+    try:
+      limits = claw_features.burst_limit_range()
+      if enabled and (not limits or not isinstance(limit, int) or not limits[0] <= limit <= limits[1]):
+        return False
+      changes = {'burstEnabled': bool(enabled)}
+      if enabled:
+        changes['burstLimit'] = limit  # kept when disabled, so re-enabling restores it
+      claw_features.update_settings(**changes)
+      if isinstance(tdp, (int, float)):
+        cpu_utils.set_tdp(int(tdp))
+      return True
+    except Exception as e:
+      decky_plugin.logger.error(f'main#set_claw_burst {e}')
+      return False
+
+  async def set_claw_fan_mode(self, mode: str):
+    try:
+      return claw_features.set_fan_mode(mode)
+    except Exception as e:
+      decky_plugin.logger.error(f'main#set_claw_fan_mode {e}')
+      return False
+
+  async def set_claw_platform_profile(self, profile):
+    try:
+      return claw_features.set_platform_profile(profile or None)
+    except Exception as e:
+      decky_plugin.logger.error(f'main#set_claw_platform_profile {e}')
+      return False
+
+  async def set_claw_rgb(self, state):
+    try:
+      return claw_features.set_rgb(state)
+    except Exception as e:
+      decky_plugin.logger.error(f'main#set_claw_rgb {e}')
+      return None
+
   # Asyncio-compatible long-running code, executed in a task when the plugin is loaded
   async def _main(self):
     decky_plugin.logger.info("SimpleDeckyTDP-MSI-Claw Starting")
     migrations.check_ryzenadj_coall_support()
     # Always log the DMI identity so a missed Claw detection is visible in logs.
     decky_plugin.logger.info(
-      f"DMI product_name='{device_utils.get_device_name()}' "
+      f"DMI product_name='{device_utils.get_device_name()}' board_name='{device_utils.get_board_name()}' "
       f"msi_claw_8_ex_ai={device_utils.is_msi_claw_8_ex_ai()}"
     )
     if device_utils.is_msi_claw_8_ex_ai():
       # Log what sysfs exposes on the Claw (battery, fan, RGB, charge cap).
       msi_claw.init()
+      claw_features.apply_saved()
     if charge_limit.supports_charge_limit():
       charge_limit.initialize_charge_limit()
 
@@ -306,6 +363,11 @@ class Plugin:
 
   async def _uninstall(self):
     decky_plugin.logger.info("SimpleDeckyTDP Uninstalling")
+    if device_utils.is_msi_claw_8_ex_ai():
+      # Hand the fans back to the firmware; nothing would re-apply a custom
+      # curve once the plugin is gone.
+      from devices import msi_wmi
+      msi_wmi.set_fan_auto()
     pass
 
   # Migrations that should be performed before entering `_main()`.
