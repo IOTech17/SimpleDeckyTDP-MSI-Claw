@@ -4,7 +4,7 @@
 
 SimpleDeckyTDP-MSI-Claw is a Decky Loader plugin for the **MSI Claw 8 EX AI+** (model CG3EM: Intel Panther Lake "Arc G3 Extreme", 2 P + 8 E + 4 LP E-cores, Arc B390 iGPU, 80 Wh battery). It is [aarron-lee/SimpleDeckyTDP](https://github.com/aarron-lee/SimpleDeckyTDP) **v1.0.8** with the MSI Claw port from [Elloes/msi-claw-8-ex-ai-steamos-setup](https://github.com/Elloes/msi-claw-8-ex-ai-steamos-setup) merged on top. It keeps upstream's BSD 3-Clause license and is not affiliated with upstream or MSI.
 
-Current version: **1.0.8+claw8ex.2**. The git history is upstream's history, so later upstream releases can be merged directly.
+Current version: **1.0.8+claw8ex.3**. The git history is upstream's history, so later upstream releases can be merged directly.
 
 ## What the port changes
 
@@ -54,7 +54,7 @@ curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/
 A specific version:
 
 ```bash
-curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.2 bash
+curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.3 bash
 ```
 
 The script downloads the release zip, checks it, installs it to `~/homebrew/plugins/SimpleDeckyTDP-MSI-Claw` and restarts Decky. The plugin appears in Decky as **SimpleDeckyTDP-MSI-Claw**. Updates can also be installed from the plugin's System Info section, which follows this repository's releases.

@@ -360,6 +360,20 @@ class RgbTest(FakeClaw):
       self.assertIsNone(claw_features.set_rgb(bad), bad)
     self.assertEqual(self.read(self.led, 'effect'), 'monocolor')
 
+  def test_turning_on_never_leaves_lighting_dark(self):
+    # Seen on a Claw: brightness read 0 after a sleep, so "on" showed nothing.
+    stubs.write(os.path.join(self.led, 'brightness'), 0)
+    state = claw_features.set_rgb({'enabled': True})
+    self.assertEqual(state['brightness'], claw_features.DEFAULT_RGB_BRIGHTNESS)
+    claw_features.set_rgb({'brightness': 70})
+    claw_features.set_rgb({'enabled': False})
+    stubs.write(os.path.join(self.led, 'brightness'), 0)
+    self.assertEqual(claw_features.set_rgb({'enabled': True})['brightness'], 70)  # last used
+
+  def test_explicit_zero_brightness_is_respected(self):
+    state = claw_features.set_rgb({'enabled': True, 'brightness': 0})
+    self.assertEqual(state['brightness'], 0)
+
   def test_not_touched_at_startup(self):
     with mock.patch.object(msi_rgb, '_write') as write:
       claw_features.apply_saved()

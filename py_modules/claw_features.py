@@ -16,6 +16,8 @@ from plugin_settings import get_saved_settings, set_setting
 SETTINGS_KEY = 'msiClaw'
 # MSI mode restored when the plugin stops using "custom" and none was chosen.
 DEFAULT_FIRMWARE_PROFILE = 'balanced'
+# Lighting brightness used when it is turned on while reading 0.
+DEFAULT_RGB_BRIGHTNESS = 50
 
 FAN_AUTO = 'auto'
 FAN_QUIET = 'quiet'
@@ -237,7 +239,18 @@ def set_platform_profile(profile):
 def set_rgb(state):
   if not isinstance(state, dict):
     return None
-  return msi_rgb.set_state(state)
+  state = dict(state)
+  if state.get('enabled') is True and 'brightness' not in state:
+    # The brightness can read 0 (seen after a sleep); turning the lighting on
+    # must then show something: use the last brightness set here, or 50 %.
+    current = msi_rgb.get_state()
+    if current and not current['brightness']:
+      state['brightness'] = min(get_settings().get('rgbBrightness') or DEFAULT_RGB_BRIGHTNESS,
+                                current['maxBrightness'])
+  result = msi_rgb.set_state(state)
+  if result and result['brightness'] and result['brightness'] != get_settings().get('rgbBrightness'):
+    update_settings(rgbBrightness=result['brightness'])
+  return result
 
 
 # ---------------------------------------------------------------------------
