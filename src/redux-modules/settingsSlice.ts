@@ -273,11 +273,11 @@ export const settingsSlice = createSlice({
       const cpuBoost = action.payload;
       const { currentGameId, enableTdpProfiles } = state;
 
-      if (enableTdpProfiles) {
-        set(state.tdpProfiles, `${currentGameId}.cpuBoost`, cpuBoost);
-      } else {
-        set(state.tdpProfiles, `default.cpuBoost`, cpuBoost);
-      }
+      const profileId = enableTdpProfiles ? currentGameId : "default";
+
+      set(state.tdpProfiles, `${profileId}.cpuBoost`, cpuBoost);
+      // The plain toggle persists smartBoost=false on the backend; mirror it.
+      set(state.tdpProfiles, `${profileId}.smartBoost`, false);
     },
     setCpuBoostMode: (state, action: PayloadAction<CpuBoostModes>) => {
       const { cpuBoost, smartBoost } = cpuBoostModeToProfileValues(

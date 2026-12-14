@@ -7,15 +7,22 @@ from collections import deque
 settings_directory = os.environ["DECKY_PLUGIN_SETTINGS_DIR"]
 settings_path = os.path.join(settings_directory, 'settings.json')
 upstream_settings_path = os.path.join(os.path.dirname(settings_directory), 'SimpleDeckyTDP', 'settings.json')
+# Written after the first import attempt so "Reset plugin settings" (which
+# deletes settings.json) does not pull the upstream settings back in.
+upstream_import_marker = os.path.join(settings_directory, '.upstream_settings_imported')
 
 def import_upstream_settings():
-  if os.path.exists(settings_path) or not os.path.exists(upstream_settings_path):
+  if os.path.exists(upstream_import_marker):
     return
   try:
     os.makedirs(settings_directory, exist_ok=True)
-    shutil.copy2(upstream_settings_path, settings_path)
-    upstream_stat = os.stat(upstream_settings_path)
-    os.chown(settings_path, upstream_stat.st_uid, upstream_stat.st_gid)
+    if not os.path.exists(settings_path) and os.path.exists(upstream_settings_path):
+      shutil.copy2(upstream_settings_path, settings_path)
+      upstream_stat = os.stat(upstream_settings_path)
+      os.chown(settings_path, upstream_stat.st_uid, upstream_stat.st_gid)
+      decky_plugin.logger.info(f'{__name__} imported settings from {upstream_settings_path}')
+    with open(upstream_import_marker, 'w') as marker:
+      marker.write('1\n')
   except Exception as e:
     decky_plugin.logger.error(f'{__name__} import_upstream_settings {e}')
 

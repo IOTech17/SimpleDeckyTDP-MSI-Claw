@@ -1,0 +1,56 @@
+name: CI
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "main"
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup PNPM
+        uses: pnpm/action-setup@v4
+        with:
+          version: "10.11.0"
+
+      - name: Install dependencies
+        run: |
+          ./scripts/build_i18n_json.sh
+          pnpm install --frozen-lockfile
+
+      - name: Type-check frontend
+        run: pnpm exec tsc --noEmit
+
+      - name: Build frontend
+        run: |
+          pnpm run build
+          test -s dist/index.js
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile backend
+        run: python -m compileall -q main.py py_modules
+
+      - name: Backend tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Shell scripts
+        run: |
+          bash -n install.sh
+          shellcheck -S warning install.sh

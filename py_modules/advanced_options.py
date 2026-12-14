@@ -196,6 +196,36 @@ def get_default_options():
 
   #   options.append(set_charge_limit_option)
 
+  # Upstream keeps the charge limit options disabled (see the commented block
+  # above). They are enabled here for the MSI Claw 8 EX AI+ only, and only when
+  # the battery exposes a writable charge_control_end_threshold.
+  if device_utils.is_msi_claw_8_ex_ai() and charge_limit.supports_charge_limit():
+    limit_range, default_value, step = charge_limit.get_range_info()
+
+    options.append({
+      'name': t('ADVANCED_ENABLE_CHARGE_LIMIT', 'Enable Battery Charge Limit'),
+      'type': AdvancedOptionsType.BOOLEAN.value,
+      'defaultValue': False,
+      'currentValue': get_value(DefaultSettings.ENABLE_CHARGE_LIMIT, False),
+      'statePath': DefaultSettings.ENABLE_CHARGE_LIMIT.value
+    })
+
+    options.append({
+      'name': t('ADVANCED_SET_CHARGE_LIMIT', 'Set Battery Charge Limit'),
+      'type': AdvancedOptionsType.NUMBER_RANGE.value,
+      'range': limit_range,
+      'defaultValue': default_value,
+      'step': step,
+      'valueSuffix': '%',
+      'description': t('ADVANCED_SET_CHARGE_LIMIT_DESC', 'Sets max battery limit'),
+      'currentValue': get_number_value(DefaultSettings.CHARGE_LIMIT, default_value),
+      'statePath': DefaultSettings.CHARGE_LIMIT.value,
+      'disabled': {
+        'ifFalsy': [DefaultSettings.ENABLE_CHARGE_LIMIT.value],
+        'hideIfDisabled': True
+      }
+    })
+
   enable_background_polling = {
     'name': t('ADVANCED_ENABLE_BACKGROUND_POLLING', 'Enable Background Polling'),
     'type': AdvancedOptionsType.BOOLEAN.value,
@@ -469,6 +499,20 @@ def handle_advanced_option_change(new_values):
         and new_charge_limit != charge_limit.get_current_charge_limit()
       ):
         charge_limit.set_charge_limit(new_charge_limit)
+
+  if device_utils.is_msi_claw_8_ex_ai() and charge_limit.supports_charge_limit():
+    # new_values is the whole "advanced" dict; act only on actual changes so
+    # unrelated options never touch the battery threshold.
+    was_enabled = bool(get_setting(DefaultSettings.ENABLE_CHARGE_LIMIT.value))
+    old_limit = get_setting(DefaultSettings.CHARGE_LIMIT.value)
+    is_enabled = new_values.get(DefaultSettings.ENABLE_CHARGE_LIMIT.value, False) is True
+    new_limit = new_values.get(DefaultSettings.CHARGE_LIMIT.value, charge_limit.MSI_CHARGE_LIMIT_DEFAULT)
+
+    if is_enabled and isinstance(new_limit, int) and (not was_enabled or new_limit != old_limit):
+      charge_limit.set_charge_limit(new_limit, force=True)
+    elif was_enabled and not is_enabled:
+      # Turning the option off restores a full charge.
+      charge_limit.set_charge_limit(100, force=True)
 
   new_undervolt_value = new_values.get(DefaultSettings.RYZENADJ_UNDERVOLT.value, 0)
   if (

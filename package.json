@@ -10,7 +10,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/aarron-lee/SimpleDeckyTDP.git"
+    "url": "git+https://github.com/IOTech17/SimpleDeckyTDP-MSI-Claw.git"
   },
   "keywords": [
     "decky",
@@ -19,9 +19,9 @@
   "author": "Aarron L",
   "license": "BSD-3-Clause",
   "bugs": {
-    "url": "https://github.com/aarron-lee/SimpleDeckyTDP/issues"
+    "url": "https://github.com/IOTech17/SimpleDeckyTDP-MSI-Claw/issues"
   },
-  "homepage": "https://github.com/aarron-lee/SimpleDeckyTDP",
+  "homepage": "https://github.com/IOTech17/SimpleDeckyTDP-MSI-Claw",
   "devDependencies": {
     "@decky/rollup": "^1.0.1",
     "@rollup/plugin-commonjs": "^26.0.1",

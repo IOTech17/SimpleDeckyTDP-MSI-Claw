@@ -1,166 +1,114 @@
 # SimpleDeckyTDP-MSI-Claw
 
-SimpleDeckyTDP-MSI-Claw is a fork of [aarron-lee/SimpleDeckyTDP](https://github.com/aarron-lee/SimpleDeckyTDP) for the **MSI Claw 8 EX AI+** (Intel Panther Lake, Arc B390 "Xe3", model CG3EM), installed as its own Decky plugin. It is based on upstream 1.0.7 and keeps upstream's BSD 3-Clause license. It is not affiliated with or endorsed by upstream or MSI. The current release is 1.0.7+claw8ex.1.
+[![CI](https://github.com/IOTech17/SimpleDeckyTDP-MSI-Claw/actions/workflows/ci.yml/badge.svg)](https://github.com/IOTech17/SimpleDeckyTDP-MSI-Claw/actions/workflows/ci.yml)
 
-**Primary targets: CachyOS Handheld Edition and Anatase OS.** SteamOS and Bazzite are also supported. Anatase OS has its own distro profile in the fix pack: it probes for pacman/apt-get/dnf so the firmware install works whether the base is Arch or Debian, and it uses the bundled DMC blob without a manual copy. The base of Anatase OS is not documented in this repo, so treat that branch as portable-and-probed rather than hardware-validated.
+SimpleDeckyTDP-MSI-Claw is a Decky Loader plugin for the **MSI Claw 8 EX AI+** (model CG3EM: Intel Panther Lake "Arc G3 Extreme", 2 P + 8 E + 4 LP E-cores, Arc B390 iGPU, 80 Wh battery). It is [aarron-lee/SimpleDeckyTDP](https://github.com/aarron-lee/SimpleDeckyTDP) **v1.0.8** with the MSI Claw port from [Elloes/msi-claw-8-ex-ai-steamos-setup](https://github.com/Elloes/msi-claw-8-ex-ai-steamos-setup) merged on top. It keeps upstream's BSD 3-Clause license and is not affiliated with upstream or MSI.
 
-## What this port changes
+Current version: **1.0.8+claw8ex.1**. The git history is upstream's history, so later upstream releases can be merged directly.
 
-Everything is tuned for the Claw 8 EX AI+'s actual hardware rather than copied from another Panther Lake handheld:
+## What the port changes
 
-| Area | Upstream / original fork | This port (MSI Claw 8 EX AI+) |
+Only the MSI Claw 8 EX AI+ is affected. On every other device the plugin behaves like upstream SimpleDeckyTDP.
+
+| Area | Upstream SimpleDeckyTDP on Intel | This port on the Claw 8 EX AI+ |
 |---|---|---|
-| TDP envelope | 10-40 W, PL2 up to 80 W | **8-35 W**, PL1 25 W sustained, PL2 37 W burst |
-| TDP writes | MMIO RAPL only | **MMIO + MSR** ("TDP sync") so CPU and iGPU obey the same limit |
-| Smart Boost caps | 3.0 / 2.0 / 1.5 GHz | **3.4 / 2.4 / 1.8 GHz** for P / E / LP E-cores |
-| EPP default | generic | `balance_power` guidance for Arc B390 |
-| Charge limit | ROG Ally only | **sysfs charge limit**, 50-100 %, default 80 % |
-| Battery | vendor overlay | **native 80 Wh 4-cell reporting** (percentage, health, cycles) |
-| Display | 30-144 Hz OLED + HDR | **48-120 Hz** IPS, HDR fixes removed |
-| Device detection | original handheld DMI strings | **CG3EM / "Claw 8 EX AI+"** DMI matching |
-| Vendor console | vendor console API | **MSI Center is Windows-only**; sysfs used instead, gaps documented |
-
-### Power and thermal
-
-At a fixed TDP the CPU and GPU share one budget. The Claw's Arc B390 loses frames when the E-cores take its power, so Smart Boost caps the E-cores while leaving P-cores fast. The caps sit near 70 % of each core class's maximum, leaving boost headroom inside the 8-35 W envelope. These are starting values: measure per game and adjust in `py_modules/smart_boost.py`.
+| TDP slider | 3 W to firmware max (capped at 40 W) | **8-35 W** (MSI's PL1 range), backend clamps every write |
+| RAPL writes | one domain (MMIO, or MSR if MMIO is missing) | **both MMIO and MSR** domains, PL1 = PL2 = chosen TDP, ordered so PL1 never exceeds PL2 |
+| CPU boost | on/off toggle | **Off / Smart / Full**. Smart caps P / E / LP E-cores at 3.4 / 2.4 / 1.8 GHz so E-cores do not eat the iGPU's power budget |
+| Default EPP | upstream default | `balance_power` |
+| Battery charge limit | disabled | **50-100 %** in Advanced Options, shown only if the battery exposes a writable `charge_control_end_threshold` |
+| Detection | - | DMI `product_name` containing `Claw 8 EX AI`, `Claw 8 EX AI+` or `CG3EM` (logged at every start) |
 
 Notes:
 
-- Smart only appears on an Intel CPU with three core types (P, E and LP E-cores). The Claw has all three; elsewhere the plugin behaves like upstream.
-- The CPU controls only appear with "Enable Manual CPU Controls" turned on in the advanced options.
-- Use the `powersave` governor (the default) with Smart. Under `performance` the caps become a fixed clock.
-- The plugin hides controls that cannot work on Linux (fan curve, RGB, bypass charging) instead of failing silently.
+- Smart boost appears only on an Intel CPU with exactly three core classes and needs CPU boost support. CPU controls appear with "Enable Manual CPU Controls" in Advanced Options.
+- Use the `powersave` governor with Smart. Under `performance` the caps act as fixed clocks.
+- If the firmware locks the MSR power limit, the plugin logs a single warning: TDP values above the locked limit then have no effect.
+- On first start, settings from an installed upstream SimpleDeckyTDP are imported once (never again, including after "Reset plugin settings").
 
-### Known limitations (documented, not hidden)
+### Not supported (MSI Center is Windows-only)
 
-- **Fan curve**: the Claw's fan is EC-owned. There is no confirmed writable `pwm1` on this BIOS revision, so the plugin leaves the fan alone. Set curves in MSI Center on Windows. See `py_modules/devices/msi_claw.py`.
-- **RGB**: ABXY and stick-ring lighting is normally MSI Center-only. The plugin probes `/sys/class/leds` for a multicolor zone and only drives one if it is writable.
-- **Bypass charging**: no generic Linux interface. Use a charge limit instead.
-- **MSI Center / MSI Center M**: Windows applications. There is no Linux service to call; `get_device_capabilities()` reports what sysfs actually exposes.
+- **Fan curve**: the fan is controlled by the embedded controller. The plugin never writes fan or LED attributes.
+- **RGB**: not controlled.
+- **Bypass charging**: no Linux interface. Use the charge limit instead.
 
-## Install
+## Install (Bazzite, SteamOS, CachyOS, ...)
 
-### 1. Install the fix pack (system-level fixes)
+Decky Loader must be installed. Do **not** run this plugin together with upstream SimpleDeckyTDP or another TDP tool (for example Handheld Daemon's TDP controls): they overwrite each other's limits.
 
-The fix pack applies the firmware, display, split-lock and power fixes that a
-plain plugin cannot. Run it once per OS image update:
+From Desktop Mode or SSH, as your normal user (not root):
 
 ```bash
-git clone https://github.com/Elloes/msi-claw-8-ex-ai-steamos-setup.git
-cd msi-claw-8-ex-ai-steamos-setup
-chmod +x fixpack/msi-claw-apply-fixes.sh
-
-# report state without changing anything (no sudo)
-./fixpack/msi-claw-apply-fixes.sh --check
-
-# apply everything (asks for sudo)
-./fixpack/msi-claw-apply-fixes.sh
-
-# undo everything this script added
-./fixpack/msi-claw-apply-fixes.sh --revert
+curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | bash
 ```
 
-The script detects the distro and adapts:
-
-| Distro | Firmware install | Root handling |
-|---|---|---|
-| **CachyOS Handheld Edition** | `pacman -S linux-firmware-intel` | writable `/`, no remount |
-| SteamOS 3.x | `pacman` + `steamos-readonly disable` | read-only `/usr` |
-| Bazzite / Fedora Atomic | `rpm-ostree` instructions (no auto-layer) | immutable `/usr` |
-| **Anatase OS** | probes `pacman`, then `apt-get`, then `dnf` | writable `/` assumed; portable fixes always |
-| Other / unknown | manual instructions printed | portable fixes only |
-
-It refuses to run when the DMI does not look like a Claw 8 EX AI+. Override with
-`--force` or `MSI_CLAW_FORCE_DMI=1` if your unit reports another string.
-
-### 2. Install the plugin (TDP/EPP/charge controls)
-
-Decky Loader is required. On **CachyOS Handheld Edition** and **Bazzite** it is
-already installed. On SteamOS use the Decky installer. Then, from Desktop Mode or
-over SSH:
+A specific version:
 
 ```bash
-# Grab the prebuilt zip that is committed in this repo (works without releases):
-curl -L -o /tmp/simpledeckytdp-msi-claw.zip https://github.com/Elloes/msi-claw-8-ex-ai-steamos-setup/raw/main/fixpack/simpledeckytdp-msi-claw.zip
+curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.1 bash
+```
+
+The script downloads the release zip, checks it, installs it to `~/homebrew/plugins/SimpleDeckyTDP-MSI-Claw` and restarts Decky. The plugin appears in Decky as **SimpleDeckyTDP-MSI-Claw**. Updates can also be installed from the plugin's System Info section, which follows this repository's releases.
+
+### Check that the Claw was detected
+
+```bash
+cat /sys/class/dmi/id/product_name
+journalctl -u plugin_loader -b | grep "msi_claw_8_ex_ai="
+# or: grep -h "msi_claw_8_ex_ai=" ~/homebrew/logs/SimpleDeckyTDP-MSI-Claw/*.log
+```
+
+If the log says `msi_claw_8_ex_ai=False` on a Claw 8 EX AI+, please open an issue with the `product_name` output.
+
+### Uninstall
+
+```bash
 sudo rm -rf ~/homebrew/plugins/SimpleDeckyTDP-MSI-Claw
-sudo unzip -o /tmp/simpledeckytdp-msi-claw.zip -d ~/homebrew/plugins
-sudo systemctl restart plugin_loader 2>/dev/null || sudo systemctl restart decky-loader
+sudo systemctl restart plugin_loader.service
 ```
-
-The plugin shows up in Decky as **SimpleDeckyTDP-MSI-Claw**. If you cloned the
-repo, the fix pack's plugin-install step does this for you and uses the same
-committed zip.
-
-> **Auto-update:** the plugin's in-app updater follows this fork's GitHub
-> *releases*. No release is published yet, so "Update to ..." will find nothing
-> until you push a version tag (the `.github/workflows/release.yml` workflow
-> builds and publishes on `v*.*.*` tags).
-
-### 3. Set TDP after reboot
-
-Open Decky > SimpleDeckyTDP-MSI-Claw. The TDP slider covers **8-35 W**. The plugin
-writes PL1 to both RAPL domains (MMIO + MSR), so the iGPU obeys the same limit as
-the CPU. PL2 stays at the firmware's 37 W burst value.
-
-## Updating
-
-Re-run the fix pack after a **SteamOS or CachyOS image update**: files in `/usr`
-and `/etc` are replaced by an image update. The plugin's built-in update (System
-Info, "Update to ...") follows this fork's releases.
 
 ## Troubleshooting
 
-### TDP changes do nothing
-Check that RAPL is writable and that `power-profiles-daemon` is not fighting the
-plugin on CachyOS:
-```bash
-cat /sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw
-systemctl status power-profiles-daemon
-```
-If PPD is active and overriding limits, disable it or set its profile to
-`performance` before using the plugin.
+**TDP changes do nothing.** Check that the limits change when you move the slider, and that no other daemon is rewriting them:
 
-### VRR stays capped / refresh drops
-The DMC v2.20 blob now **ships inside this repo** at
-`fixpack/firmware/xe3lpd_dmc.bin.zst` (sha256 `150eaa60…`). The fix pack looks
-there first and installs it automatically, so no manual copy is needed when you
-run the script from the cloned repo. If you copied the script elsewhere without
-the `firmware/` folder, either keep the folder next to the script or place the
-blob at `~/.cache/msi-claw-fix/xe3lpd_dmc.bin.zst`. Run
-`./fixpack/msi-claw-apply-fixes.sh --check` and confirm the DMC step reports the
-override as present.
-
-### Volume keys run to 0 or 100
-The key-up fix service is installed by the fix pack. Check:
 ```bash
-systemctl status msi-claw-volkey-fix
+cat /sys/class/powercap/intel-rapl-mmio:0/constraint_*_power_limit_uw
+cat /sys/class/powercap/intel-rapl:0/constraint_*_power_limit_uw
 ```
 
-### Fan curve / RGB / bypass charging unavailable
-These are MSI Center-only on Windows. The plugin reports them as unavailable
-rather than writing unknown EC/HID values. See "Known limitations" above.
+On Bazzite, turn off TDP control in Handheld Daemon (if installed) and uninstall upstream SimpleDeckyTDP.
 
-## Build from source
+**Logs:** `journalctl -u plugin_loader -b | grep -i tdp`
 
-You need Node.js, pnpm and jq.
+## Development
+
+You need Node.js, pnpm, jq and Python 3.
 
 ```bash
-git clone https://github.com/Elloes/msi-claw-8-ex-ai-steamos-setup.git
-cd msi-claw-8-ex-ai-steamos-setup
 ./scripts/build_i18n_json.sh
 pnpm install
+pnpm exec tsc --noEmit
 pnpm run build
+python3 -m unittest discover -s tests -v   # backend tests with simulated sysfs
 ```
 
-The release zip is built with the [Decky CLI](https://github.com/SteamDeckHomebrew/cli)
-(`decky plugin build .`).
+Releases are built by `.github/workflows/release.yml` with the [Decky CLI](https://github.com/SteamDeckHomebrew/cli) when a `v*.*.*` tag is pushed. The release asset must be named `simpledeckytdp-msi-claw.zip`.
 
-## Related
+### Merging a new upstream release
 
-The fix pack in `fixpack/` is the MSI Claw port of the Panther Lake SteamOS fix
-pack. It ports Wi-Fi firmware, the DMC v2.20 VRR pin, the 48-120 Hz display
-definition, split-lock suppression, TDP sync, volume keys, suspend re-sync and
-MSI Center capability reporting.
+```bash
+git remote add upstream https://github.com/aarron-lee/SimpleDeckyTDP.git
+git fetch upstream --tags
+git merge v1.0.9   # resolve conflicts, then run the checks above
+```
+
+## About the Elloes "fix pack"
+
+The Elloes repository also ships `fixpack/msi-claw-apply-fixes.sh`, a system-level script (firmware pin, systemd units, gamescope config). It is **not** included here. A review found that, among other things, its systemd units point at `/root/...` and never run, `--revert` does not remove what it installed, its plugin-install step cannot succeed, and its display-firmware pin cannot take effect on Bazzite. Details are in [docs/fixpack-review.md](docs/fixpack-review.md). The plugin does not need it.
+
+---
+
+The rest of this file is upstream's README.
 
 ---
 

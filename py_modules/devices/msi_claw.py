@@ -19,8 +19,8 @@ WHAT IS NOT IMPLEMENTED, AND WHY
   ``/sys/class/hwmon`` on this BIOS is unverified. ``fan_pwm_paths()`` probes for
   it; when nothing is found ``supports_fan_control()`` returns False and the
   plugin leaves the fan to the EC. A blind pwm write on an unknown EC is how
-  handhelds get cooked, so no path is guessed. If a writable ``pwm1`` is found on
-  real hardware, ``set_fan_duty()`` is already safe to drive a curve from.
+  handhelds get cooked, so this module never writes fan or LED attributes; it
+  only reports what it finds.
 * RGB. The Claw has RGB on the ABXY buttons and the analog-stick rings. MSI
   Center is the documented control surface. On Linux this normally appears as
   ``/sys/class/leds/*:rgb:*`` (multicolor class) or through a vendor HID driver.
@@ -102,34 +102,6 @@ def supports_fan_control():
   """
   return len(fan_pwm_paths()) > 0
 
-def set_fan_duty(duty):
-  """Set a raw fan duty (0-255) on every writable PWM channel.
-
-  Only used when supports_fan_control() is True. A real fan curve for the
-  Claw's rear-intake/top-exhaust layout would call this from a curve loop;
-  until the EC interface is confirmed, the plugin leaves the fan alone.
-  """
-  duty = max(0, min(255, int(duty)))
-  written = False
-  for hwmon in fan_hwmon_paths():
-    for attribute in FAN_PWM_ENABLE_ATTRIBUTES:
-      path = os.path.join(hwmon, attribute)
-      try:
-        if os.path.exists(path) and os.access(path, os.W_OK):
-          # 1 = manual mode on the standard hwmon interface
-          with open(path, 'w') as file:
-            file.write('1')
-      except Exception as e:
-        decky_plugin.logger.error(f'{__name__} set_fan_duty enable {e}')
-  for path in fan_pwm_paths():
-    try:
-      with open(path, 'w') as file:
-        file.write(str(duty))
-      written = True
-    except Exception as e:
-      decky_plugin.logger.error(f'{__name__} set_fan_duty {path}: {e}')
-  return written
-
 # ---------------------------------------------------------------------------
 # RGB / lighting
 # ---------------------------------------------------------------------------
@@ -155,23 +127,6 @@ def supports_rgb_control():
     if os.path.exists(intensity) and os.access(intensity, os.W_OK):
       return True
   return False
-
-def set_rgb_intensity(zone, red, green, blue):
-  """Set one zone's RGB intensity when the LED class exposes it.
-
-  ``zone`` is a directory returned by rgb_led_paths(). MSI Center owns these
-  LEDs on firmware that does not expose them, in which case this returns False.
-  """
-  path = os.path.join(zone, 'multi_intensity')
-  try:
-    if not (os.path.exists(path) and os.access(path, os.W_OK)):
-      return False
-    with open(path, 'w') as file:
-      file.write(f'{int(red)} {int(green)} {int(blue)}')
-    return True
-  except Exception as e:
-    decky_plugin.logger.error(f'{__name__} set_rgb_intensity {e}')
-    return False
 
 # ---------------------------------------------------------------------------
 # Charging

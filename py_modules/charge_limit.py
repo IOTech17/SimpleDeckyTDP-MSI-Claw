@@ -35,12 +35,29 @@ MSI_CHARGE_LIMIT_MAX = 100
 MSI_CHARGE_LIMIT_DEFAULT = 80   # 80 Wh pack, 80% is the usual long-life default
 MSI_CHARGE_LIMIT_STEP = 5
 
+def _read_supply_attr(supply_dir, attribute):
+  try:
+    with open(os.path.join(supply_dir, attribute), 'r') as file:
+      return file.read().strip()
+  except Exception:
+    return None
+
 def msi_charge_threshold_path():
-  """Return the first writable charge-threshold sysfs file, or None."""
-  for attribute in MSI_CHARGE_THRESHOLD_ATTRIBUTES:
-    for path in glob.glob(f'/sys/class/power_supply/*/{attribute}'):
+  """Return the system battery's writable charge-threshold file, or None.
+
+  Only power supplies of type "Battery" that are not device-scoped (e.g. a
+  controller or mouse battery) are considered. os.access() is always true for
+  root, so the file mode is checked instead.
+  """
+  for supply_dir in sorted(glob.glob('/sys/class/power_supply/*')):
+    if _read_supply_attr(supply_dir, 'type') != 'Battery':
+      continue
+    if _read_supply_attr(supply_dir, 'scope') == 'Device':
+      continue
+    for attribute in MSI_CHARGE_THRESHOLD_ATTRIBUTES:
+      path = os.path.join(supply_dir, attribute)
       try:
-        if os.access(path, os.W_OK):
+        if os.stat(path).st_mode & 0o222:
           return path
       except Exception:
         continue
@@ -84,8 +101,8 @@ def supports_charge_limit():
     return True
   return False
 
-def set_charge_limit(limit):
-  if not charge_limit_enabled():
+def set_charge_limit(limit, force=False):
+  if not force and not charge_limit_enabled():
     return
 
   if device_utils.is_rog_ally_series():

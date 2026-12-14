@@ -23,7 +23,7 @@ class EppOptions(Enum):
 # cores. For a handheld the useful default is balance_power, not balance_perf:
 # it lets the iGPU keep its share at low TDPs (8-15 W) where the Xe3 cores are
 # the bottleneck. performance is only worth it for CPU-bound titles at 25 W+.
-# These values are surfaced in the UI; the user can still pick any option the
+# This is the default EPP when a profile has none saved; the user can still pick any option the
 # kernel exposes. On battery, powersave + power EPP gives the longest runtime.
 MSI_CLAW_RECOMMENDED_EPP = {
   'intel_pstate': EppOptions.BALANCE_POWER.value,

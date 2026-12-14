@@ -268,9 +268,8 @@ class Plugin:
     return None
 
   # --- MSI Claw 8 EX AI+ specific API ---------------------------------------
-  # These two methods are what replaces the vendor console calls in the original
-  # fork. The frontend calls get_device_capabilities() to decide which controls
-  # to show, and get_battery_info() for the 80 Wh pack's percentage and health.
+  # Diagnostic endpoints (battery and sysfs capability report). The bundled UI
+  # does not call them yet; they are kept for bug reports and future controls.
   async def get_battery_info(self):
     try:
       return msi_claw.get_battery_info()
@@ -289,10 +288,13 @@ class Plugin:
   async def _main(self):
     decky_plugin.logger.info("SimpleDeckyTDP-MSI-Claw Starting")
     migrations.check_ryzenadj_coall_support()
+    # Always log the DMI identity so a missed Claw detection is visible in logs.
+    decky_plugin.logger.info(
+      f"DMI product_name='{device_utils.get_device_name()}' "
+      f"msi_claw_8_ex_ai={device_utils.is_msi_claw_8_ex_ai()}"
+    )
     if device_utils.is_msi_claw_8_ex_ai():
-      # Probe and log what the Claw's EC exposes (battery, fan, RGB, charge cap).
-      # This replaces the "ask MSI Center" calls the original fork made: MSI
-      # Center is Windows-only, so the plugin reads sysfs and documents gaps.
+      # Log what sysfs exposes on the Claw (battery, fan, RGB, charge cap).
       msi_claw.init()
     if charge_limit.supports_charge_limit():
       charge_limit.initialize_charge_limit()

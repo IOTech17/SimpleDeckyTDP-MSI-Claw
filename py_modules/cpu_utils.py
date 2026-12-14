@@ -29,15 +29,11 @@ INTEL_MAX_TDP_SETTING = 'INTEL_MAX_TDP_SETTING'
 # as a safety mitigation, 40W is the generic ceiling for Intel PC handhelds.
 INTEL_MAX_TDP = 40
 
-# MSI Claw 8 EX AI+ (Panther Lake / Arc B390 "Xe3", model CG3EM).
-# The firmware exposes an 8-35 W sustained envelope. PL1 is the sustained
-# limit (firmware default ~25 W) and PL2 the short burst limit (37 W).
-# Do NOT widen this to the 10-40 W / 80 W PL2 envelope used by other
-# Panther Lake handhelds: the Claw's cooling and EC are sized for 35 W.
+# MSI Claw 8 EX AI+ (Panther Lake "Arc G3 Extreme" / Arc B390, model CG3EM).
+# MSI's firmware lets PL1 be set between 8 and 35 W (firmware defaults:
+# PL1 25 W, PL2 37 W). The slider is kept inside that 8-35 W range.
 MSI_CLAW_MIN_TDP = 8
 MSI_CLAW_MAX_TDP = 35
-MSI_CLAW_PL1_W = 25
-MSI_CLAW_PL2_W = 37
 
 # sysfs intel-rapl power limits are in microwatts (path suffix `_uw`)
 MICROWATTS_PER_WATT = 1_000_000
@@ -441,26 +437,24 @@ def get_intel_max_tdp():
   return maximum_tdp
 
 # ---------------------------------------------------------------------------
-# MSI Claw 8 EX AI+ power limits (Panther Lake / Arc B390 "Xe3", CG3EM)
+# MSI Claw 8 EX AI+ power limits
 # ---------------------------------------------------------------------------
-# The kernel exposes two RAPL domains on this platform:
-#   * intel-rapl-mmio  -> what the BIOS/EC and SteamOS' power daemons watch
-#   * intel-rapl (MSR) -> what the GPU power management actually obeys
-# Tools that only write the MMIO domain leave the MSR PL1 at the firmware
-# default, so the CPU follows the requested TDP while the iGPU keeps its own.
-# The "TDP sync" fix in the original Panther Lake fix pack wrote both. This
-# port does the same thing inside the plugin so a plain plugin install gets
-# consistent CPU+GPU limits without a separate service.
+# Panther Lake exposes two RAPL interfaces for the package: intel-rapl-mmio and
+# intel-rapl (MSR). The hardware enforces the lower of the two, so a limit
+# written to only one domain can be overridden by a higher value left in the
+# other. Both are written ("TDP sync").
 #
-# PL1 = sustained limit  -> the TDP the user picks on the slider (8-35 W)
-# PL2 = short burst limit -> pinned to 37 W, the Claw's firmware burst value.
-# Only constraint 0 and 1 are touched; time windows are left at firmware values.
+# Like upstream SimpleDeckyTDP on Intel, PL1 (sustained) and PL2 (burst) are
+# both set to the chosen TDP, so the slider value is the real package ceiling.
+# Time windows are left at firmware values.
 MSI_MMIO_PL1_PATH = f'{INTEL_TDP_PREFIX}/constraint_0_power_limit_uw'
 MSI_MMIO_PL2_PATH = f'{INTEL_TDP_PREFIX}/constraint_1_power_limit_uw'
 MSI_MSR_PL1_PATH = f'{INTEL_LEGACY_TDP_PREFIX}/constraint_0_power_limit_uw'
 MSI_MSR_PL2_PATH = f'{INTEL_LEGACY_TDP_PREFIX}/constraint_1_power_limit_uw'
 
-def write_sysfs_int(path, value):
+_msr_write_warned = False
+
+def write_sysfs_int(path, value, log_errors=True):
   """Write an integer to a sysfs file. Returns True on success."""
   try:
     if not os.path.exists(path):
@@ -469,31 +463,61 @@ def write_sysfs_int(path, value):
       file.write(str(int(value)))
     return True
   except Exception as e:
-    decky_plugin.logger.error(f'{__name__} write_sysfs_int {path}: {e}')
+    if log_errors:
+      decky_plugin.logger.error(f'{__name__} write_sysfs_int {path}: {e}')
     return False
 
-def set_msi_power_limits(tdp):
-  """Apply the MSI Claw 8 EX AI+ PL1/PL2 envelope to both RAPL domains.
+def read_sysfs_int(path):
+  try:
+    with open(path, 'r') as file:
+      return int(file.read().strip())
+  except Exception:
+    return None
 
-  Returns True when at least the MMIO PL1 write succeeded. The MSR writes are
-  best effort: some SteamOS builds mount intel-rapl read-only for non-root
-  helpers, and the plugin still works with MMIO only in that case.
+def write_rapl_domain(pl1_path, pl2_path, value_uw, log_errors=True):
+  """Set PL1 and PL2 of one RAPL domain to value_uw.
+
+  When raising the limit PL2 is written first, when lowering PL1 is written
+  first, so PL1 never sits above PL2 between the two writes.
   """
+  current_pl1 = read_sysfs_int(pl1_path)
+  if current_pl1 is not None and value_uw > current_pl1:
+    order = [pl2_path, pl1_path]
+  else:
+    order = [pl1_path, pl2_path]
+
+  results = {path: write_sysfs_int(path, value_uw, log_errors) for path in order}
+  return results[pl1_path]
+
+def set_msi_power_limits(tdp):
+  """Apply the chosen TDP to both RAPL domains on the MSI Claw 8 EX AI+.
+
+  Returns True when the MMIO PL1 write succeeded (or, if the MMIO domain is
+  missing, when the MSR PL1 write succeeded).
+  """
+  global _msr_write_warned
+
   tdp = clamp_tdp_for_device(tdp)
   if tdp is None:
     return False
 
-  pl1_uw = tdp * MICROWATTS_PER_WATT
-  # PL2 must never be lower than PL1, otherwise the EC clamps PL1 down.
-  pl2_uw = max(MSI_CLAW_PL2_W, tdp) * MICROWATTS_PER_WATT
+  value_uw = tdp * MICROWATTS_PER_WATT
 
-  mmio_ok = write_sysfs_int(MSI_MMIO_PL1_PATH, pl1_uw)
-  # "TDP sync": mirror PL1 into the MSR domain so the iGPU obeys it too.
-  write_sysfs_int(MSI_MSR_PL1_PATH, pl1_uw)
-  write_sysfs_int(MSI_MMIO_PL2_PATH, pl2_uw)
-  write_sysfs_int(MSI_MSR_PL2_PATH, pl2_uw)
+  mmio_present = os.path.exists(MSI_MMIO_PL1_PATH)
+  mmio_ok = write_rapl_domain(MSI_MMIO_PL1_PATH, MSI_MMIO_PL2_PATH, value_uw)
+  msr_ok = write_rapl_domain(MSI_MSR_PL1_PATH, MSI_MSR_PL2_PATH, value_uw, log_errors=False)
 
-  return mmio_ok
+  if not msr_ok and os.path.exists(MSI_MSR_PL1_PATH) and not _msr_write_warned:
+    # Firmware can lock MSR_PKG_POWER_LIMIT. TDP values above the locked
+    # limit then have no effect. Log once instead of on every poll.
+    _msr_write_warned = True
+    decky_plugin.logger.warning(
+      f'{__name__} could not write the MSR RAPL domain; '
+      f'locked PL1 is {read_sysfs_int(MSI_MSR_PL1_PATH)} uW. '
+      'TDP values above it may not take effect.'
+    )
+
+  return mmio_ok if mmio_present else msr_ok
 
 def execute_tdp_command(tdp, tdp_path):
   if device_utils.is_msi_claw_8_ex_ai():
