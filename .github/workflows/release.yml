@@ -64,6 +64,7 @@ jobs:
         with:
           name: SimpleDeckyTDP
           path: out/simpledeckytdp-msi-claw.zip
+          if-no-files-found: error
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -72,10 +73,13 @@ jobs:
     steps:
       - run: mkdir /tmp/artifacts
 
+      # Download by name into a fixed folder: the layout of an unnamed
+      # download changed between download-artifact major versions.
       - name: download artifact
         uses: actions/download-artifact@v8
         with:
-          path: /tmp/artifacts
+          name: SimpleDeckyTDP
+          path: /tmp/artifacts/SimpleDeckyTDP
 
       - run: ls -R /tmp/artifacts
 
@@ -88,6 +92,7 @@ jobs:
           body: |
             SimpleDeckyTDP-MSI-Claw: SimpleDeckyTDP for the MSI Claw 8 EX AI+, with Smart CPU boost. See the README for install steps.
           draft: true
+          fail_on_unmatched_files: true
           generate_release_notes: false
           prerelease: contains(github.ref, 'pre')
         env:
