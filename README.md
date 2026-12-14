@@ -4,7 +4,7 @@
 
 SimpleDeckyTDP-MSI-Claw is a Decky Loader plugin for the **MSI Claw 8 EX AI+** (model CG3EM: Intel Panther Lake "Arc G3 Extreme", 2 P + 8 E + 4 LP E-cores, Arc B390 iGPU, 80 Wh battery). It is [aarron-lee/SimpleDeckyTDP](https://github.com/aarron-lee/SimpleDeckyTDP) **v1.0.8** with the MSI Claw port from [Elloes/msi-claw-8-ex-ai-steamos-setup](https://github.com/Elloes/msi-claw-8-ex-ai-steamos-setup) merged on top. It keeps upstream's BSD 3-Clause license and is not affiliated with upstream or MSI.
 
-Current version: **1.0.8+claw8ex.3**. The git history is upstream's history, so later upstream releases can be merged directly.
+Current version: **1.0.8+claw8ex.4**. The git history is upstream's history, so later upstream releases can be merged directly.
 
 ## What the port changes
 
@@ -16,7 +16,7 @@ Only the MSI Claw 8 EX AI+ is affected. On every other device the plugin behaves
 | Power limits | RAPL, one domain (MMIO, or MSR if MMIO is missing) | MSI **custom** shift mode + firmware PPT limits + **both** RAPL domains, ordered so PL1 never exceeds PL2 (see below) |
 | Burst limit | - | Optional **PL2** above the TDP (9-45 W) for short loads; off means PL2 = TDP |
 | CPU boost | on/off toggle | **Off / Smart / Full**. Smart caps P / E / LP E-cores at 72 / 70 / 58 % of each class's max clock (3.4 / 2.5 / 1.8 GHz on the CG3EM) so E-cores do not eat the iGPU's power budget |
-| Fans | - | **Auto / Quiet / Cool**. Presets derived from MSI's own curve: Quiet lowers the cool end but keeps MSI's values for the two hottest points; Cool raises every point |
+| Fans | - | **Auto / Quiet / Cool**. Presets derived from MSI's own curve: Quiet lowers the cool end and lets the fans stop when cool (as MSI's mode does) but keeps MSI's values for the two hottest points; Cool raises every point |
 | Performance mode | - | MSI's Eco / Balanced / Comfort / Sport modes, offered only when "Enable TDP Controls" is off (the plugin needs "custom" for its own TDP) |
 | Joystick lighting | - | On/off, effect, colour, speed, brightness (hid-msi driver) |
 | Conflict warnings | - | The panel warns when another tool (Handheld Daemon, upstream SimpleDeckyTDP, Steam's TDP limit, ...) overrides the TDP, fans or mode |
@@ -33,7 +33,8 @@ Notes:
 - Use the `powersave` governor with Smart. Under `performance` the caps act as fixed clocks.
 - If the firmware locks the MSR power limit, the plugin logs a single warning: TDP values above the locked limit then have no effect.
 - Fan presets are derived from the firmware curve captured the first time (checked against the known MS-1T91 curve, so a leftover custom curve is never taken as MSI's). Uninstalling the plugin or choosing Auto returns the fans to the firmware.
-- Lighting changes are saved to the controller's flash by the driver, so the plugin writes only what changed and waits until you stop moving a slider. It never changes the lighting on its own.
+- Lighting changes are saved to the controller's flash by the driver, so the plugin writes only what you change and waits until you stop moving a slider. Turning the lighting on also sends its colour, effect, speed and brightness, because after a reboot or sleep the driver's report can differ from what the controller shows. It never changes the lighting on its own.
+- After some sleeps started from Steam, the Claw can draw about 1 W more than normal (idle and load) until the next reboot, with sound or UI lag; the power limits then appear about 9 % high. Registers and limits are unchanged, so this is a platform resume issue, not the plugin. A reboot clears it.
 - On first start, settings from an installed upstream SimpleDeckyTDP are imported once (never again, including after "Reset plugin settings").
 
 ### Not supported
@@ -54,7 +55,7 @@ curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/
 A specific version:
 
 ```bash
-curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.3 bash
+curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.4 bash
 ```
 
 The script downloads the release zip, checks it, installs it to `~/homebrew/plugins/SimpleDeckyTDP-MSI-Claw` and restarts Decky. The plugin appears in Decky as **SimpleDeckyTDP-MSI-Claw**. Updates can also be installed from the plugin's System Info section, which follows this repository's releases.

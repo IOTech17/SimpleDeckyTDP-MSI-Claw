@@ -1,6 +1,6 @@
 {
   "name": "simple-decky-tdp-msi-claw",
-  "version": "1.0.8+claw8ex.3",
+  "version": "1.0.8+claw8ex.4",
   "description": "TDP, EPP, CPU boost and charge-limit control for the MSI Claw 8 EX AI+ (Panther Lake, Arc B390 Xe3, CG3EM)",
   "type": "module",
   "scripts": {

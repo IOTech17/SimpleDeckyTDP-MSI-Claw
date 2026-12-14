@@ -239,6 +239,7 @@ class FanTest(FakeClaw):
     curve = self.curve(1)
     self.assertEqual(curve, self.curve(2))
     self.assertEqual(curve[4:], FIRMWARE_CURVE[4:])
+    self.assertEqual(curve[0][1], 0)  # fans may stop when cool, as in MSI's mode
     self.assertTrue(all(new <= old for (_, new), (_, old) in zip(curve, FIRMWARE_CURVE)))
     self.assertTrue(msi_wmi.is_valid_curve(curve))
     self.assertEqual(self.read(self.hwmon, 'pwm1_enable'), '1')
@@ -336,23 +337,35 @@ class RgbTest(FakeClaw):
     self.assertEqual(state['color'], [1, 90, 100])
     self.assertFalse(state['enabled'])
 
-  def test_only_changed_values_are_written(self):
+  def _record_writes(self):
     written = []
     real_write = msi_rgb._write
 
     def recording(path, value):
-      written.append(os.path.basename(path))
+      written.append((os.path.basename(path), str(value)))
       return real_write(path, value)
+    return written, mock.patch.object(msi_rgb, '_write', side_effect=recording)
 
-    with mock.patch.object(msi_rgb, '_write', side_effect=recording):
-      claw_features.set_rgb({'speed': 10, 'brightness': 21, 'color': [1, 90, 100]})
-      self.assertEqual(written, [])
-      claw_features.set_rgb({'effect': 'monocolor'})  # explicit choice is always sent
-      self.assertEqual(written, ['effect'])
-      written.clear()
+  def test_requested_values_written_even_if_driver_reports_them(self):
+    # After a boot the driver's report can differ from the controller.
+    written, patcher = self._record_writes()
+    with patcher:
+      claw_features.set_rgb({'speed': 10, 'color': [1, 90, 100]})
+    self.assertEqual(written, [('speed', '10'), ('multi_intensity', '1 90 100')])
+
+  def test_turning_on_syncs_the_controller_and_switches_on_last(self):
+    written, patcher = self._record_writes()
+    with patcher:
       state = claw_features.set_rgb({'enabled': True, 'color': [100, 0, 0]})
-    self.assertEqual(sorted(written), ['enabled', 'multi_intensity'])
+    self.assertEqual([name for name, _ in written], ['effect', 'speed', 'multi_intensity', 'brightness', 'enabled'])
+    self.assertIn(('multi_intensity', '100 0 0'), written)  # requested colour wins
     self.assertEqual(state['color'], [100, 0, 0])
+
+  def test_turning_off_writes_only_enabled(self):
+    written, patcher = self._record_writes()
+    with patcher:
+      claw_features.set_rgb({'enabled': False})
+    self.assertEqual(written, [('enabled', '0')])
 
   def test_rejects_invalid_values(self):
     for bad in [{'effect': 'disco'}, {'speed': 21}, {'brightness': 101},

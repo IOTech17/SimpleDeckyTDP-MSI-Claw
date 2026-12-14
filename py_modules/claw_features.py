@@ -24,7 +24,8 @@ FAN_QUIET = 'quiet'
 FAN_PERFORMANCE = 'performance'
 FAN_MODES = [FAN_AUTO, FAN_QUIET, FAN_PERFORMANCE]
 
-# Quiet lowers the four cooler points by 15 %; the two hottest points keep the
+# Quiet lowers the four cooler points by 15 % (and lets the fans stop below the
+# second point); the two hottest points keep the
 # firmware value so cooling under load is never below MSI's default.
 QUIET_SCALE = 0.85
 QUIET_POINTS = 4
@@ -187,6 +188,10 @@ def preset_curve(mode, base):
   pwms = [pwm for _, pwm in base]
   if mode == FAN_QUIET:
     pwms = [int(pwm * QUIET_SCALE) if index < QUIET_POINTS else pwm for index, pwm in enumerate(pwms)]
+    # In custom mode the EC runs the fans at the first point's speed at any
+    # temperature below it (measured: ~3000 rpm at 45 C), while MSI's own
+    # mode stops them. 0 lets them stop below the second point.
+    pwms[0] = 0
   elif mode == FAN_PERFORMANCE:
     pwms = [min(255, pwm + PERFORMANCE_BOOST) for pwm in pwms]
   return list(zip(temps, _monotonic(pwms)))

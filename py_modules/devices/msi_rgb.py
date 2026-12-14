@@ -81,47 +81,50 @@ def get_state():
 
 
 def set_state(new_state):
-  """Apply the given fields (any subset of get_state()'s keys). Only values
-  that differ from the current state are written. Returns the new state, or
-  None if the LED is missing or a value is invalid."""
+  """Apply the given fields (any subset of get_state()'s keys). Every field
+  given is written, even if the driver reports the same value: after a boot
+  the driver does not read the controller back, so its report can differ
+  from what the controller shows. Turning the lighting on also sends the
+  effect, colour, speed and brightness the driver reports, so the
+  controller shows what the plugin displays. Returns the new state, or None
+  if the LED is missing or a value is invalid (nothing is written then)."""
   directory = led_dir()
   current = get_state()
   if not directory or current is None:
     return None
+
+  if new_state.get('enabled') is True:
+    new_state = {'effect': current['effect'], 'color': current['color'],
+                 'speed': current['speed'], 'brightness': current['brightness'], **new_state}
 
   writes = []
 
   if 'effect' in new_state:
     if new_state['effect'] not in current['effects']:
       return None
-    # Always written when requested: after boot the driver reports
-    # "monocolor" whatever the controller actually shows.
     writes.append(('effect', new_state['effect']))
 
   if 'speed' in new_state:
     speed = _int_or(new_state['speed'], None)
     if speed is None or not current['speedMin'] <= speed <= current['speedMax']:
       return None
-    if speed != current['speed']:
-      writes.append(('speed', speed))
+    writes.append(('speed', speed))
 
   if 'color' in new_state:
     color = new_state['color']
     if (not isinstance(color, (list, tuple)) or len(color) != 3
         or any(_int_or(channel, -1) < 0 or _int_or(channel, -1) > current['maxBrightness'] for channel in color)):
       return None
-    color = [int(channel) for channel in color]
-    if color != current['color']:
-      writes.append(('multi_intensity', ' '.join(str(channel) for channel in color)))
+    writes.append(('multi_intensity', ' '.join(str(int(channel)) for channel in color)))
 
   if 'brightness' in new_state:
     brightness = _int_or(new_state['brightness'], None)
     if brightness is None or not 0 <= brightness <= current['maxBrightness']:
       return None
-    if brightness != current['brightness']:
-      writes.append(('brightness', brightness))
+    writes.append(('brightness', brightness))
 
-  if 'enabled' in new_state and bool(new_state['enabled']) != current['enabled']:
+  # Last, so the controller is switched on with the values above.
+  if 'enabled' in new_state:
     writes.append(('enabled', 1 if new_state['enabled'] else 0))
 
   for attribute, value in writes:
