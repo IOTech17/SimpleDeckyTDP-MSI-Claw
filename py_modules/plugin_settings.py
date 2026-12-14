@@ -1,9 +1,25 @@
 import os
+import shutil
+import decky_plugin
 from settings import SettingsManager
 from collections import deque 
 
 settings_directory = os.environ["DECKY_PLUGIN_SETTINGS_DIR"]
 settings_path = os.path.join(settings_directory, 'settings.json')
+upstream_settings_path = os.path.join(os.path.dirname(settings_directory), 'SimpleDeckyTDP', 'settings.json')
+
+def import_upstream_settings():
+  if os.path.exists(settings_path) or not os.path.exists(upstream_settings_path):
+    return
+  try:
+    os.makedirs(settings_directory, exist_ok=True)
+    shutil.copy2(upstream_settings_path, settings_path)
+    upstream_stat = os.stat(upstream_settings_path)
+    os.chown(settings_path, upstream_stat.st_uid, upstream_stat.st_gid)
+  except Exception as e:
+    decky_plugin.logger.error(f'{__name__} import_upstream_settings {e}')
+
+import_upstream_settings()
 setting_file = SettingsManager(name="settings", settings_directory=settings_directory)
 setting_file.read()
 

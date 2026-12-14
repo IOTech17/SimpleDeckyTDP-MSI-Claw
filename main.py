@@ -6,6 +6,7 @@ import plugin_timeout
 import advanced_options
 import power_utils
 import cpu_utils
+import smart_boost
 import os
 from plugin_settings import merge_tdp_profiles, get_saved_settings, get_tdp_profile, get_active_tdp_profile, per_game_profiles_enabled, set_setting as persist_setting
 from gpu_utils import get_gpu_frequency_range
@@ -14,6 +15,7 @@ import migrations
 import steam_info
 import device_utils
 from devices import lenovo
+from devices import msi_claw
 import charge_limit
 import i18n
 
@@ -32,6 +34,7 @@ class Plugin:
       "powerGovernorOptions": [],
       "scalingDriver": '',
       'supportsCpuBoost': False,
+      'supportsSmartBoost': False,
       'deviceName': ''
     }
     try:
@@ -46,6 +49,7 @@ class Plugin:
         response['supportsSmt'] = cpu_utils.supports_smt()
         response['scalingDriver'] = cpu_utils.get_scaling_driver()
         response['supportsCpuBoost'] = cpu_utils.supports_cpu_boost()
+        response['supportsSmartBoost'] = smart_boost.supports_smart_boost()
         response['powerControlsEnabled'] = power_utils.power_controls_enabled()
         if response['powerControlsEnabled']:
           response['eppOptions'] = power_utils.get_available_epp_options()
@@ -175,10 +179,11 @@ class Plugin:
       lenovo.wait_for_wmi_ready(timeout_seconds=10)
     decky_plugin.logger.info(f'main#on_resume complete')
 
-  async def persist_cpu_boost(self, cpuBoost, gameId):
+  async def persist_cpu_boost(self, cpuBoost, gameId, smartBoost = False):
     tdp_profiles = {
       f'{gameId}': {
-        'cpuBoost': cpuBoost
+        'cpuBoost': cpuBoost,
+        'smartBoost': smartBoost
       }
     }
     merge_tdp_profiles(tdp_profiles)
@@ -262,10 +267,33 @@ class Plugin:
         return current_status
     return None
 
+  # --- MSI Claw 8 EX AI+ specific API ---------------------------------------
+  # These two methods are what replaces the vendor console calls in the original
+  # fork. The frontend calls get_device_capabilities() to decide which controls
+  # to show, and get_battery_info() for the 80 Wh pack's percentage and health.
+  async def get_battery_info(self):
+    try:
+      return msi_claw.get_battery_info()
+    except Exception as e:
+      decky_plugin.logger.error(f'main#get_battery_info {e}')
+      return None
+
+  async def get_device_capabilities(self):
+    try:
+      return msi_claw.get_msi_center_status()
+    except Exception as e:
+      decky_plugin.logger.error(f'main#get_device_capabilities {e}')
+      return None
+
   # Asyncio-compatible long-running code, executed in a task when the plugin is loaded
   async def _main(self):
-    decky_plugin.logger.info("SimpleDeckyTDP Starting")
+    decky_plugin.logger.info("SimpleDeckyTDP-MSI-Claw Starting")
     migrations.check_ryzenadj_coall_support()
+    if device_utils.is_msi_claw_8_ex_ai():
+      # Probe and log what the Claw's EC exposes (battery, fan, RGB, charge cap).
+      # This replaces the "ask MSI Center" calls the original fork made: MSI
+      # Center is Windows-only, so the plugin reads sysfs and documents gaps.
+      msi_claw.init()
     if charge_limit.supports_charge_limit():
       charge_limit.initialize_charge_limit()
 

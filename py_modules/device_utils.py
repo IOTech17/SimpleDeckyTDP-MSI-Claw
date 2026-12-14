@@ -1,4 +1,5 @@
 from enum import Enum
+import os
 import plugin_timeout
 import decky_plugin
 import re
@@ -18,7 +19,14 @@ class Devices(Enum):
   ASUS_FLOW_Z13 = "ROG Flow Z13 GZ302EA_GZ302EA"
   STEAM_DECK_LCD = "Jupiter"
   STEAM_DECK_OLED = "Galileo"
+  # MSI Claw 8 AI+ (Lunar Lake / Arc 140V). Kept for upstream compatibility.
   MSI_CLAW_8_AI ="Claw 8 AI+ A2VM"
+  # MSI Claw 8 EX AI+ (Panther Lake / Arc B390 "Xe3"), project model CG3EM.
+  # DMI product_name on shipping units is not confirmed yet, so detection
+  # matches several substrings. Override with the env var
+  # MSI_CLAW_DMI_SUBSTRING if a retail unit reports something else.
+  MSI_CLAW_8_EX_AI = "Claw 8 EX AI+"
+  MSI_CLAW_8_EX_AI_MODEL = "CG3EM"
 
 class CpuVendors(Enum):
   INTEL = "GenuineIntel"
@@ -97,11 +105,41 @@ def get_device_name():
   return DEVICE_NAME or ''
 
 def is_msi_claw_ai():
+  """MSI Claw 8 AI+ (Lunar Lake, A2VM)."""
   device_name = get_device_name()
 
   if Devices.MSI_CLAW_8_AI.value in device_name:
     return True
   return False
+
+def msi_claw_dmi_substrings():
+  """DMI product_name substrings that identify a Claw 8 EX AI+ (CG3EM).
+
+  The first three are the strings this project expects. The env override
+  exists because the retail DMI string has not been verified on hardware
+  yet; run `cat /sys/devices/virtual/dmi/id/product_name` on the device
+  and set MSI_CLAW_DMI_SUBSTRING if it differs.
+  """
+  substrings = [
+    Devices.MSI_CLAW_8_EX_AI.value,          # "Claw 8 EX AI+"
+    Devices.MSI_CLAW_8_EX_AI_MODEL.value,    # "CG3EM"
+    "Claw 8 EX AI",                          # variant without the plus
+  ]
+  override = os.environ.get('MSI_CLAW_DMI_SUBSTRING', '').strip()
+  if override:
+    substrings.insert(0, override)
+  return substrings
+
+def is_msi_claw_8_ex_ai():
+  """True on the MSI Claw 8 EX AI+ (Panther Lake, CG3EM)."""
+  device_name = get_device_name()
+  if not device_name:
+    return False
+  return any(sub in device_name for sub in msi_claw_dmi_substrings())
+
+def is_msi_claw_series():
+  """Any MSI Claw handheld this plugin knows about."""
+  return is_msi_claw_ai() or is_msi_claw_8_ex_ai()
 
 def is_rog_ally_x():
   device_name = get_device_name()

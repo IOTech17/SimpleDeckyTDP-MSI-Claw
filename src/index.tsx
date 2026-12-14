@@ -46,7 +46,7 @@ export default definePlugin(() => {
   });
 
   return {
-    name: "SimpleDeckyTDP",
+    name: "SimpleDeckyTDP-MSI-Claw",
     content: <AppContainer />,
     icon: <BsCpuFill />,
     onDismount: () => {

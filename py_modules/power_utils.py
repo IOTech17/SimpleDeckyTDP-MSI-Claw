@@ -4,6 +4,7 @@ import advanced_options
 import plugin_timeout
 from enum import Enum
 import cpu_utils
+import device_utils
 
 class PowerGovernorOptions(Enum):
   POWER_SAVE = 'powersave'
@@ -15,6 +16,26 @@ class EppOptions(Enum):
   BALANCE_PERFORMANCE = 'balance_performance'
   BALANCE_POWER = 'balance_power'
   POWER_SAVE = 'power'
+
+# MSI Claw 8 EX AI+ (CG3EM) EPP guidance.
+#
+# The Arc B390 (Xe3) shares one 8-35 W package budget with the 14 Panther Lake
+# cores. For a handheld the useful default is balance_power, not balance_perf:
+# it lets the iGPU keep its share at low TDPs (8-15 W) where the Xe3 cores are
+# the bottleneck. performance is only worth it for CPU-bound titles at 25 W+.
+# These values are surfaced in the UI; the user can still pick any option the
+# kernel exposes. On battery, powersave + power EPP gives the longest runtime.
+MSI_CLAW_RECOMMENDED_EPP = {
+  'intel_pstate': EppOptions.BALANCE_POWER.value,
+  'intel_cpufreq': None,  # intel_cpufreq has no EPP attribute
+  'amd-pstate-epp': EppOptions.BALANCE_POWER.value,
+}
+
+def get_recommended_epp(scaling_driver):
+  """Recommended EPP for this device, or None when the driver has no EPP."""
+  if device_utils.is_msi_claw_8_ex_ai():
+    return MSI_CLAW_RECOMMENDED_EPP.get(scaling_driver)
+  return RECOMMENDED_DEFAULTS.get(scaling_driver, {}).get('epp')
 
 # if manual CPU controls are disabled by the end user, these values are used by default instead
 DEFAULT_CPU_PROFILE = {

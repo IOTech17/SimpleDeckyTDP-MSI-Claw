@@ -2,7 +2,9 @@ import { Dispatch } from "redux";
 import {
   activeGameIdSelector,
   getAdvancedOptionsInfoSelector,
+  cpuBoostModeToProfileValues,
   setCpuBoost,
+  setCpuBoostMode,
   setEnableTdpProfiles,
   setSmt,
   updateAdvancedOption,
@@ -18,6 +20,7 @@ import {
   setEpp,
   setPowerGovernor,
   onSuspend,
+  CpuBoostModes,
 } from "../backend/utils";
 import { PayloadAction } from "@reduxjs/toolkit";
 import { suspendAction } from "./extraActions";
@@ -89,6 +92,13 @@ export const commonMiddleware =
     if (action.type === setCpuBoost.type) {
       persistCpuBoost({
         cpuBoost: action.payload as boolean,
+        gameId: activeGameId,
+      });
+    }
+
+    if (action.type === setCpuBoostMode.type) {
+      persistCpuBoost({
+        ...cpuBoostModeToProfileValues(action.payload as CpuBoostModes),
         gameId: activeGameId,
       });
     }

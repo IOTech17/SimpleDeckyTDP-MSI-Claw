@@ -5,6 +5,7 @@ import advanced_options
 from plugin_settings import bootstrap_profile, merge_tdp_profiles, get_tdp_profile, set_setting as persist_setting
 from cpu_utils import ScalingDrivers, set_tdp, set_cpb_boost, get_scaling_driver, set_smt, supports_cpu_boost
 from gpu_utils import set_gpu_frequency_range
+from smart_boost import supports_smart_boost, set_smart_boost_caps
 import power_utils
 import charge_limit
 
@@ -65,7 +66,9 @@ def set_power_governor_for_tdp_profile(tdp_profile):
       set_epp_for_tdp_profile(tdp_profile)
 
 def set_epp_for_tdp_profile(tdp_profile):
-  default_epp = power_utils.RECOMMENDED_DEFAULTS.get(SCALING_DRIVER).get('epp')
+  # get_recommended_epp() returns the MSI Claw 8 EX AI+ guidance on that
+  # device and the upstream defaults everywhere else.
+  default_epp = power_utils.get_recommended_epp(SCALING_DRIVER)
   power_controls = tdp_profile.get('powerControls', {}).get(SCALING_DRIVER, {})
 
   epp = power_controls.get('epp', default_epp)
@@ -80,9 +83,12 @@ def set_smt_for_tdp_profile(tdp_profile):
 
 def set_cpu_boost_for_tdp_profile(tdp_profile):
   cpu_boost = tdp_profile.get('cpuBoost', False)
+  smart_boost = tdp_profile.get('smartBoost', False)
 
   if supports_cpu_boost():
     set_cpb_boost(cpu_boost)
+    if supports_smart_boost():
+      set_smart_boost_caps(cpu_boost and smart_boost)
 
 def set_tdp_for_tdp_profile(tdp_profile):
   if tdp_profile.get('tdp'):

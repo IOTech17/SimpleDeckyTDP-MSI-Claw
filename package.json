@@ -1,7 +1,7 @@
 {
-  "name": "simple-decky-tdp",
-  "version": "1.0.7",
-  "description": "Hardware Control plugin for PC handhelds, including TDP, GPU, EPP, etc",
+  "name": "simple-decky-tdp-msi-claw",
+  "version": "1.0.7+claw8ex.1",
+  "description": "TDP, EPP, CPU boost and charge-limit control for the MSI Claw 8 EX AI+ (Panther Lake, Arc B390 Xe3, CG3EM)",
   "type": "module",
   "scripts": {
     "build": "rollup -c",

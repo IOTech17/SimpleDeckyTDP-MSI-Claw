@@ -1,5 +1,6 @@
 import { callable, call } from "@decky/api";
 import { IS_DESKTOP } from "../components/atoms/DeckyFrontendLib";
+import { PowerControlInfo } from "../utils/constants";
 
 export enum Devices {
   LEGION_GO = "83E1",
@@ -88,6 +89,12 @@ export enum GpuModes {
   BALANCE = "BALANCE",
   RANGE = "RANGE",
   FIXED = "FIXED",
+}
+
+export enum CpuBoostModes {
+  OFF = "OFF",
+  SMART = "SMART",
+  FULL = "FULL",
 }
 
 export enum ServerAPIMethods {
@@ -184,7 +191,7 @@ export const checkRyzenadjCoall = callable(
   ServerAPIMethods.CHECK_RYZENADJ_COALL,
 );
 
-export const getPowerControlInfo = callable<[], unknown>(
+export const getPowerControlInfo = callable<[], PowerControlInfo>(
   ServerAPIMethods.GET_POWER_CONTROL_INFO,
 );
 
@@ -292,13 +299,19 @@ export const persistSmt = ({
 export const persistCpuBoost = ({
   cpuBoost,
   gameId,
+  smartBoost = false,
 }: {
   cpuBoost: boolean;
   gameId: string;
+  smartBoost?: boolean;
 }) => {
   if (IS_DESKTOP) {
-    return call(ServerAPIMethods.PERSIST_CPU_BOOST, { cpuBoost, gameId });
+    return call(ServerAPIMethods.PERSIST_CPU_BOOST, {
+      cpuBoost,
+      gameId,
+      smartBoost,
+    });
   }
 
-  return call(ServerAPIMethods.PERSIST_CPU_BOOST, cpuBoost, gameId);
+  return call(ServerAPIMethods.PERSIST_CPU_BOOST, cpuBoost, gameId, smartBoost);
 };

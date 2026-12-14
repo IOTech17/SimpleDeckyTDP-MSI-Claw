@@ -26,8 +26,18 @@ INTEL_LEGACY_TDP_PREFIX="/sys/devices/virtual/powercap/intel-rapl/intel-rapl:0"
 INTEL_MAX_TDP_SETTING = 'INTEL_MAX_TDP_SETTING'
 
 # arbitrary values can be set on Intel devices, likely a bug in intel-rapl
-# as a safety mitigation, 40W to be used as as a ceiling for PC handheld devices
+# as a safety mitigation, 40W is the generic ceiling for Intel PC handhelds.
 INTEL_MAX_TDP = 40
+
+# MSI Claw 8 EX AI+ (Panther Lake / Arc B390 "Xe3", model CG3EM).
+# The firmware exposes an 8-35 W sustained envelope. PL1 is the sustained
+# limit (firmware default ~25 W) and PL2 the short burst limit (37 W).
+# Do NOT widen this to the 10-40 W / 80 W PL2 envelope used by other
+# Panther Lake handhelds: the Claw's cooling and EC are sized for 35 W.
+MSI_CLAW_MIN_TDP = 8
+MSI_CLAW_MAX_TDP = 35
+MSI_CLAW_PL1_W = 25
+MSI_CLAW_PL2_W = 37
 
 # sysfs intel-rapl power limits are in microwatts (path suffix `_uw`)
 MICROWATTS_PER_WATT = 1_000_000
@@ -64,6 +74,12 @@ def intel_tdp_path():
 
 def set_tdp(tdp: int):
   if not advanced_options.tdp_control_enabled():
+    return
+
+  # Keep every write inside the device's safe envelope. On the MSI Claw 8 EX AI+
+  # this is 8-35 W; other devices keep their previous behaviour.
+  tdp = clamp_tdp_for_device(tdp)
+  if tdp is None:
     return
 
   if device_utils.is_steam_deck():
@@ -343,7 +359,26 @@ def get_intel_tdp_limits():
     max_tdp = saved_max_tdp
   else:
     max_tdp = get_intel_max_tdp()
+
+  if device_utils.is_msi_claw_8_ex_ai():
+    # MSI Claw 8 EX AI+: fixed 8-35 W firmware envelope. The saved value is
+    # ignored here on purpose: a value saved on another device (up to 40 W)
+    # must never widen the slider past what the Claw's EC allows.
+    return [MSI_CLAW_MIN_TDP, MSI_CLAW_MAX_TDP]
+
   return [min_tdp, max_tdp]
+
+def clamp_tdp_for_device(tdp):
+  """Clamp a requested TDP to the device's safe envelope."""
+  try:
+    requested = int(tdp)
+  except (TypeError, ValueError):
+    return None
+
+  if device_utils.is_msi_claw_8_ex_ai():
+    return max(MSI_CLAW_MIN_TDP, min(MSI_CLAW_MAX_TDP, requested))
+
+  return requested
 
 def get_default_tdp_range():
   # Firmware-declared TDP range for the main slider on non-Intel devices.
@@ -396,12 +431,73 @@ def get_intel_max_tdp():
 
   return maximum_tdp
 
+# ---------------------------------------------------------------------------
+# MSI Claw 8 EX AI+ power limits (Panther Lake / Arc B390 "Xe3", CG3EM)
+# ---------------------------------------------------------------------------
+# The kernel exposes two RAPL domains on this platform:
+#   * intel-rapl-mmio  -> what the BIOS/EC and SteamOS' power daemons watch
+#   * intel-rapl (MSR) -> what the GPU power management actually obeys
+# Tools that only write the MMIO domain leave the MSR PL1 at the firmware
+# default, so the CPU follows the requested TDP while the iGPU keeps its own.
+# The "TDP sync" fix in the original Panther Lake fix pack wrote both. This
+# port does the same thing inside the plugin so a plain plugin install gets
+# consistent CPU+GPU limits without a separate service.
+#
+# PL1 = sustained limit  -> the TDP the user picks on the slider (8-35 W)
+# PL2 = short burst limit -> pinned to 37 W, the Claw's firmware burst value.
+# Only constraint 0 and 1 are touched; time windows are left at firmware values.
+MSI_MMIO_PL1_PATH = f'{INTEL_TDP_PREFIX}/constraint_0_power_limit_uw'
+MSI_MMIO_PL2_PATH = f'{INTEL_TDP_PREFIX}/constraint_1_power_limit_uw'
+MSI_MSR_PL1_PATH = f'{INTEL_LEGACY_TDP_PREFIX}/constraint_0_power_limit_uw'
+MSI_MSR_PL2_PATH = f'{INTEL_LEGACY_TDP_PREFIX}/constraint_1_power_limit_uw'
+
+def write_sysfs_int(path, value):
+  """Write an integer to a sysfs file. Returns True on success."""
+  try:
+    if not os.path.exists(path):
+      return False
+    with open(path, 'w') as file:
+      file.write(str(int(value)))
+    return True
+  except Exception as e:
+    decky_plugin.logger.error(f'{__name__} write_sysfs_int {path}: {e}')
+    return False
+
+def set_msi_power_limits(tdp):
+  """Apply the MSI Claw 8 EX AI+ PL1/PL2 envelope to both RAPL domains.
+
+  Returns True when at least the MMIO PL1 write succeeded. The MSR writes are
+  best effort: some SteamOS builds mount intel-rapl read-only for non-root
+  helpers, and the plugin still works with MMIO only in that case.
+  """
+  tdp = clamp_tdp_for_device(tdp)
+  if tdp is None:
+    return False
+
+  pl1_uw = tdp * MICROWATTS_PER_WATT
+  # PL2 must never be lower than PL1, otherwise the EC clamps PL1 down.
+  pl2_uw = max(MSI_CLAW_PL2_W, tdp) * MICROWATTS_PER_WATT
+
+  mmio_ok = write_sysfs_int(MSI_MMIO_PL1_PATH, pl1_uw)
+  # "TDP sync": mirror PL1 into the MSR domain so the iGPU obeys it too.
+  write_sysfs_int(MSI_MSR_PL1_PATH, pl1_uw)
+  write_sysfs_int(MSI_MMIO_PL2_PATH, pl2_uw)
+  write_sysfs_int(MSI_MSR_PL2_PATH, pl2_uw)
+
+  return mmio_ok
+
 def execute_tdp_command(tdp, tdp_path):
+  if device_utils.is_msi_claw_8_ex_ai():
+    return set_msi_power_limits(tdp)
+
   tdp_microwatts = tdp * MICROWATTS_PER_WATT
   try:
     if os.path.exists(tdp_path):
       with open(tdp_path, 'w') as file:
-        file.write(tdp_microwatts)
+        # str() is required: file.write() rejects ints. The previous fork
+        # passed an int here, which only worked because the glob path never
+        # exists and the subprocess fallback below was always taken.
+        file.write(str(tdp_microwatts))
         file.close()
     else:
       # fallback to tdp via subprocess

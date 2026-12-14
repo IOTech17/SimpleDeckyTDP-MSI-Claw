@@ -46,7 +46,11 @@ const PowerControl = () => {
 
   return (
     <DeckySection title={t('CPU_CONTROLS_TITLE', 'CPU Controls')}>
-      {powerControlInfo.supportsCpuBoost && <CpuFeatureToggles />}
+      {powerControlInfo.supportsCpuBoost && (
+        <CpuFeatureToggles
+          supportsSmartBoost={powerControlInfo.supportsSmartBoost}
+        />
+      )}
       {powerControlInfo.supportsSmt && (
         <DeckyRow>
           <DeckyToggle
