@@ -14,6 +14,8 @@ from devices import msi_rgb, msi_wmi
 from plugin_settings import get_saved_settings, set_setting
 
 SETTINGS_KEY = 'msiClaw'
+# MSI mode restored when the plugin stops using "custom" and none was chosen.
+DEFAULT_FIRMWARE_PROFILE = 'balanced'
 
 FAN_AUTO = 'auto'
 FAN_QUIET = 'quiet'
@@ -83,8 +85,23 @@ def forget_applied_tdp():
 
 
 def plugin_controls_tdp():
-  # Same default as the "Enable TDP Controls" option shown in the UI.
-  return advanced_options.get_value(advanced_options.DefaultSettings.ENABLE_TDP_CONTROL, True)
+  # The same check cpu_utils.set_tdp uses before writing any limit.
+  return bool(advanced_options.tdp_control_enabled())
+
+
+def on_tdp_control_changed(enabled):
+  """Called when "Enable TDP Controls" is switched.
+
+  Off: the plugin stops writing limits, so leave the "custom" mode it used
+  (otherwise the last TDP stays in force with nothing controlling it) and go
+  back to the saved MSI mode, or Balanced. On: take "custom" again; the TDP
+  itself is re-applied by the frontend's polling or the next slider move.
+  """
+  forget_applied_tdp()
+  if enabled:
+    ensure_custom_profile()
+  elif msi_wmi.get_platform_profile() == msi_wmi.CUSTOM_PROFILE:
+    msi_wmi.set_platform_profile(get_settings().get('platformProfile') or DEFAULT_FIRMWARE_PROFILE)
 
 
 def ensure_custom_profile():
@@ -133,7 +150,10 @@ def base_fan_curves():
   settings = get_settings()
   saved = settings.get('fanBaseCurves')
   if isinstance(saved, dict):
-    curves = {int(channel): _as_curve(curve) for channel, curve in saved.items()}
+    try:
+      curves = {int(channel): _as_curve(curve) for channel, curve in saved.items()}
+    except (TypeError, ValueError):
+      curves = {}  # corrupt entry: capture again below
     if set(curves) == set(msi_wmi.FAN_CHANNELS) and all(msi_wmi.is_valid_curve(c) for c in curves.values()):
       return curves
 
@@ -200,7 +220,12 @@ def set_platform_profile(profile):
   allowed while the plugin does not control TDP (it then owns "custom")."""
   if plugin_controls_tdp() or profile == msi_wmi.CUSTOM_PROFILE:
     return False
-  if profile is not None and not msi_wmi.set_platform_profile(profile):
+  if profile is None and msi_wmi.get_platform_profile() == msi_wmi.CUSTOM_PROFILE:
+    # "Firmware" must not keep the plugin's custom mode (and its last limits).
+    profile_to_write = DEFAULT_FIRMWARE_PROFILE
+  else:
+    profile_to_write = profile
+  if profile_to_write is not None and not msi_wmi.set_platform_profile(profile_to_write):
     return False
   update_settings(platformProfile=profile)
   return True
@@ -222,8 +247,8 @@ def apply_saved():
   """Re-apply EC settings the firmware may reset (boot, resume)."""
   if not is_supported():
     return
-  settings = get_settings()
   try:
+    settings = get_settings()
     base_fan_curves()  # capture the firmware curve before any custom mode
     profile = settings.get('platformProfile')
     if profile and not plugin_controls_tdp():

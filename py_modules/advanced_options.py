@@ -514,6 +514,13 @@ def handle_advanced_option_change(new_values):
       # Turning the option off restores a full charge.
       charge_limit.set_charge_limit(100, force=True)
 
+  if device_utils.is_msi_claw_8_ex_ai():
+    was_enabled = bool(get_setting(DefaultSettings.ENABLE_TDP_CONTROL.value))
+    is_enabled = new_values.get(DefaultSettings.ENABLE_TDP_CONTROL.value) is True
+    if was_enabled != is_enabled:
+      import claw_features  # lazy: claw_features imports this module
+      claw_features.on_tdp_control_changed(is_enabled)
+
   new_undervolt_value = new_values.get(DefaultSettings.RYZENADJ_UNDERVOLT.value, 0)
   if (
       new_values.get(DefaultSettings.ENABLE_RYZENADJ_UNDERVOLT.value, False)

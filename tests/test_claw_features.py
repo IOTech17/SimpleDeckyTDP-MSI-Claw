@@ -178,6 +178,40 @@ class PlatformProfileTest(FakeClaw):
     self.assertTrue(claw_features.get_state()['platformProfile']['available'])
     self.assertFalse(claw_features.set_platform_profile('custom'))
 
+  def test_firmware_choice_leaves_custom_mode(self):
+    cpu_utils.set_msi_power_limits(15)
+    self.tdp_control = False
+    self.assertTrue(claw_features.set_platform_profile(None))
+    self.assertEqual(self.read(self.profile_dir, 'profile'), 'balanced')
+
+  def test_disabling_tdp_control_restores_msi_mode(self):
+    claw_features.update_settings(platformProfile='performance')
+    cpu_utils.set_msi_power_limits(15)
+    self.assertEqual(self.read(self.profile_dir, 'profile'), 'custom')
+    claw_features.on_tdp_control_changed(False)
+    self.assertEqual(self.read(self.profile_dir, 'profile'), 'performance')
+
+  def test_reenabling_tdp_control_takes_custom_without_false_conflict(self):
+    cpu_utils.set_msi_power_limits(15)
+    claw_features._last_tdp['time'] -= claw_features.OVERRIDE_GRACE_S + 1
+    self.tdp_control = False
+    claw_features.on_tdp_control_changed(False)
+    claw_features.set_platform_profile('balanced')
+    self.tdp_control = True
+    claw_features.on_tdp_control_changed(True)
+    self.assertEqual(self.read(self.profile_dir, 'profile'), 'custom')
+    self.assertEqual(claw_features.get_conflicts(), [])
+
+  def test_advanced_option_toggle_reaches_claw_features(self):
+    import advanced_options
+    with mock.patch.object(advanced_options, 'get_setting', return_value=True), \
+         mock.patch.object(claw_features, 'on_tdp_control_changed') as changed:
+      advanced_options.handle_advanced_option_change({'enableTdpControl': False})
+      changed.assert_called_once_with(False)
+      changed.reset_mock()
+      advanced_options.handle_advanced_option_change({'enableTdpControl': True})
+      changed.assert_not_called()  # unchanged: nothing to do
+
   def test_rejects_unknown_profile(self):
     self.tdp_control = False
     self.assertFalse(claw_features.set_platform_profile('turbo'))
@@ -279,6 +313,12 @@ class FanTest(FakeClaw):
     for point in range(1, 7):
       stubs.write(os.path.join(self.hwmon, f'pwm1_auto_point{point}_temp'), 0)
     self.assertTrue(claw_features.set_fan_mode('quiet'))
+    self.assertEqual(self.curve(1), claw_features.preset_curve('quiet', FIRMWARE_CURVE))
+
+  def test_corrupt_saved_base_curve_is_recaptured(self):
+    claw_features.update_settings(fanBaseCurves={'x': [[1, 2]]}, fanMode='quiet')
+    claw_features.apply_saved()
+    self.assertEqual(self.read(self.hwmon, 'pwm1_enable'), '1')
     self.assertEqual(self.curve(1), claw_features.preset_curve('quiet', FIRMWARE_CURVE))
 
   def test_resume_reapplies_custom_mode(self):

@@ -57,6 +57,10 @@ for a in /sys/class/firmware-attributes/*/attributes/*/; do
 done
 show /sys/firmware/acpi/platform_profile platform_profile
 show /sys/firmware/acpi/platform_profile_choices platform_profile_choices
+for p in /sys/class/platform-profile/*/; do
+  [ -d "$p" ] || continue
+  echo "$(cat "$p/name" 2>/dev/null): $(cat "$p/profile" 2>/dev/null) [$(cat "$p/choices" 2>/dev/null)]"
+done
 
 section "Fans (hwmon)"
 for h in /sys/class/hwmon/hwmon*; do
