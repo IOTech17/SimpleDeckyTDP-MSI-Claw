@@ -58,19 +58,19 @@ export const EppOptions: { [optionName: string]: EppOption } = {
   POWER_SAVE: "power",
   BALANCE_POWER_SAVE: "balance_power",
   BALANCE_PERFORMANCE: "balance_performance",
-  PERF: "performance",
+  PERFORM_ANCE: "performance",
 };
 
 export const simplePowerGovernorLabels: { [optionName: string]: string } = {
   POWER_SAVE: "Manual",
-  PERF: "Prefer CPU",
+  PERFORM_ANCE: "Prefer CPU",
 };
 
 export const simpleEppLabels: { [optionName: string]: string } = {
   POWER_SAVE: "Prefer GPU",
   BALANCE_POWER_SAVE: "Balance GPU",
   BALANCE_PERFORMANCE: "Balance CPU",
-  PERF: "Prefer CPU",
+  PERFORM_ANCE: "Prefer CPU",
 };
 
 export type ScalingDriverOption =
@@ -103,7 +103,7 @@ export const PowerGovernorOptions: {
 } = {
   POWER_SAVE: "powersave",
   BALANCED: "schedutil",
-  PERF: "performance",
+  PERFORM_ANCE: "performance",
 };
 
 const addReverseMapping = (options: { [key: string]: string }) => {

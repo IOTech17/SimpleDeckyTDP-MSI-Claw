@@ -1,6 +1,6 @@
 {
   "name": "simple-decky-tdp-msi-claw",
-  "version": "1.0.7+claw8ex.1",
+  "version": "1.0.8+claw8ex.1",
   "description": "TDP, EPP, CPU boost and charge-limit control for the MSI Claw 8 EX AI+ (Panther Lake, Arc B390 Xe3, CG3EM)",
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/SteamDeckHomebrew/decky-plugin-template.git"
+    "url": "git+https://github.com/aarron-lee/SimpleDeckyTDP.git"
   },
   "keywords": [
     "decky",
