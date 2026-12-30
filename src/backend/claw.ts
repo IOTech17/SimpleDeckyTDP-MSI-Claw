@@ -42,7 +42,9 @@ export type ClawAutotuneState = {
   available: boolean;
   enabled: boolean;
   running: boolean;
-  phase?: "compare" | "hold";
+  target: number | null; // of the running game
+  targetRange: [number, number];
+  phase?: "compare" | "hold" | "target";
   tdp?: number;
   ceiling?: number;
   fps?: number | null;
@@ -90,6 +92,10 @@ export const setClawGame = callable<
 
 export const setClawAutotune = callable<[enabled: boolean], boolean>(
   "set_claw_autotune",
+);
+
+export const setClawAutotuneTarget = callable<[fps: number | null], boolean>(
+  "set_claw_autotune_target",
 );
 
 export const clawAutotuneMeasureAgain = callable<[], void>(

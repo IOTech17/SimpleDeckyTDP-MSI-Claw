@@ -16,7 +16,7 @@ import claw_features  # noqa: E402
 import claw_fps  # noqa: E402
 import cpu_utils  # noqa: E402
 import plugin_utils  # noqa: E402
-from claw_autotune import COMPARE, HOLD, Tuner  # noqa: E402
+from claw_autotune import COMPARE, HOLD, TARGET, TargetTuner, Tuner  # noqa: E402
 from plugin_settings import set_setting  # noqa: E402
 
 
@@ -110,6 +110,38 @@ class TunerTests(unittest.TestCase):
     tuner = self.tuner(ceiling=8)
     run(tuner, lambda tdp: 30, 100)
     self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 8))
+
+
+class TargetTunerTests(unittest.TestCase):
+  def tuner(self, target=60, ceiling=25):
+    return TargetTuner(8, ceiling, target, Clock())
+
+  def test_uncapped_game_settles_at_the_target(self):
+    used = run(self.tuner(), lambda tdp: 5 * tdp, 300)
+    self.assertTrue(all(11 <= tdp <= 13 for tdp in used[60:]), used[60:])
+
+  def test_capped_game_finds_the_lowest_tdp(self):
+    tuner = self.tuner()
+    used = run(tuner, lambda tdp: min(60, 5 * tdp), 900)
+    self.assertTrue(all(11 <= tdp <= 12 for tdp in used[400:]), used[400:])
+    self.assertGreater(sum(tdp == 12 for tdp in used[400:]) / 500, 0.9)
+    self.assertEqual(tuner.probe_wait, claw_autotune.MAX_PROBE_S)
+
+  def test_out_of_reach_stays_at_the_ceiling(self):
+    used = run(self.tuner(target=120), lambda tdp: 3 * tdp, 300)
+    self.assertEqual(set(used), {25})
+
+  def test_heavier_scene_gets_power_quickly(self):
+    tuner = self.tuner()
+    run(tuner, lambda tdp: 6 * tdp, 300)
+    run(tuner, lambda tdp: 3 * tdp, 12)
+    self.assertGreaterEqual(tuner.tdp, 19)
+
+  def test_never_leaves_the_allowed_range(self):
+    for slope in (0.01, 1, 100):
+      used = run(self.tuner(), lambda tdp: slope * tdp, 600)
+      self.assertGreaterEqual(min(used), 8)
+      self.assertLessEqual(max(used), 25)
 
 
 class FakeReader:
@@ -239,6 +271,26 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(claw_features.burst_limit_for(20), 20)
     self.play(900)
     self.assertEqual(claw_features.burst_limit_for(20), 37)
+
+  async def test_target_is_saved_per_game(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_target(60)  # no game: nothing to set it for
+    self.autotune.set_game('123')
+    self.assertIsNone(self.autotune.get_state()['target'])
+    self.autotune.set_target(500)
+    self.assertEqual(self.autotune.get_state()['target'], 120)
+    self.autotune.set_target(50)
+    self.assertEqual((self.autotune.tuner.phase, self.autotune.tuner.target), (TARGET, 50))
+    self.play(900)
+    self.assertEqual(self.applied[-1], 8)
+    self.assertNotIn('results', claw_autotune._settings())
+    self.autotune.set_game('456')
+    self.assertEqual(self.autotune.tuner.phase, COMPARE)
+    self.autotune.set_game('123')
+    self.assertEqual(self.autotune.tuner.phase, TARGET)
+    self.autotune.set_target(None)
+    self.assertEqual((self.autotune.tuner.phase, self.applied[-1]), (COMPARE, 25))
 
   async def test_loop_runs_and_ends(self):
     with mock.patch.object(claw_autotune, 'SAMPLE_S', 0):

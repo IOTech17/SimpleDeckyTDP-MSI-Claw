@@ -66,7 +66,8 @@ def update_settings(**changes):
 def burst_limit_for(tdp):
   """PL2 (watts) to use for a given PL1: the custom burst limit if enabled,
   otherwise the TDP itself (upstream behaviour). Never below the TDP.
-  No bursts while Autotune compares TDPs: they would hide what a TDP sustains."""
+  No bursts while Autotune compares TDPs or follows a target frame rate: they
+  would hide what a TDP sustains."""
   if autotune.learning():
     return tdp
   settings = get_settings()

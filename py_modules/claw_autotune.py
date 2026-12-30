@@ -12,6 +12,9 @@ thrown away, and a game that stays too uneven keeps the best TDP that passed.
            with the ceiling again and go up if it no longer passes. Checks get
            rarer each time. Search again after RESCAN_S.
 
+With a target frame rate, TargetTuner runs instead of that search: it moves the
+TDP up and down between the floor and the slider's value to stay at the target.
+
 It never writes power limits itself. The plugin's normal TDP path asks
 effective_tdp() which value to apply, so polling, resume, the burst limit and
 the conflict warnings keep working, and turning Autotune off or closing the
@@ -46,7 +49,18 @@ FIRST_CHECK_S = 45       # no check in hold before this, doubling each time
 MAX_CHECK_S = 900
 RESCAN_S = 1800
 
-COMPARE, HOLD = 'compare', 'hold'
+COMPARE, HOLD, TARGET = 'compare', 'hold', 'target'
+
+# --- target frame rate ---
+TARGET_RANGE = (30, 120)
+TARGET_WINDOW = 3        # samples per decision, after the settling ones
+TARGET_LOW = 0.97        # below this share of the target: more power
+TARGET_HIGH = 1.04       # above it, the game is not capped there: less power
+TDP_PER_FPS = 1.3        # TDP grows about this power of the frame rate
+MAX_DOWN_W = 3           # per decision; going up has no limit
+FIRST_PROBE_S = 10       # at the target this long: try 1 W less ...
+MAX_PROBE_S = 120        # ... waiting twice as long after each failed try
+PROBE_JUDGED_S = 15      # falling short this soon after a try: the try failed
 
 
 class Tuner:
@@ -185,6 +199,75 @@ class Tuner:
       self._compare(self.checking)
 
 
+class TargetTuner:
+  """The lowest TDP that reaches a target frame rate. Same use as Tuner.
+
+  A game capped at the target shows no surplus when it has power to spare, so
+  at the target it tries 1 W less now and then, and takes it back if the rate
+  falls."""
+
+  phase = TARGET
+  learning = True   # never done: no bursts on top of the TDP it chose
+  finished = False  # nothing to save
+
+  def __init__(self, floor, ceiling, target, clock=time.monotonic):
+    self.floor = floor
+    self.ceiling = max(floor, ceiling)
+    self.clock = clock
+    self.fps = None
+    self.set_target(target)
+    self.restart()
+
+  def set_target(self, target):
+    self.target = target
+    self.probe_wait = FIRST_PROBE_S
+
+  def restart(self):
+    self.probed_at = None
+    self.probe_wait = FIRST_PROBE_S
+    self._set_tdp(self.ceiling)
+
+  def settle(self):
+    self.window = []
+    self.settling = SETTLE_SAMPLES
+
+  def _set_tdp(self, tdp):
+    self.tdp = max(self.floor, min(self.ceiling, tdp))
+    self.changed_at = self.clock()
+    self.settle()
+
+  def add(self, fps):
+    if self.settling > 0:
+      self.settling -= 1
+      return
+    self.window.append(fps)
+    if len(self.window) < TARGET_WINDOW:
+      return
+    self.fps = sum(self.window) / len(self.window)
+    self.window = []
+    now = self.clock()
+    share = self.fps / self.target
+    if share < TARGET_LOW:
+      if self.probed_at is not None and now - self.probed_at <= PROBE_JUDGED_S:
+        self.probe_wait = min(MAX_PROBE_S, 2 * self.probe_wait)
+      self.probed_at = None
+      if self.tdp < self.ceiling:
+        self._set_tdp(max(self.tdp + 1, self._needed(share)))
+    elif self.tdp <= self.floor:
+      return
+    elif share > TARGET_HIGH:
+      self.probed_at = None
+      self._set_tdp(min(self.tdp - 1, max(self.tdp - MAX_DOWN_W, self._needed(share))))
+    elif now - self.changed_at >= self.probe_wait:
+      if self.probed_at is not None:
+        self.probe_wait = FIRST_PROBE_S  # the last try held
+      self.probed_at = now
+      self._set_tdp(self.tdp - 1)
+
+  def _needed(self, share):
+    return round(self.tdp * max(share, 0.1) ** -TDP_PER_FPS)
+
+
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
@@ -195,6 +278,23 @@ def _settings():
 
 def is_enabled():
   return _settings().get('enabled') is True
+
+
+def get_target(game_id):
+  """The game's target frame rate, or None to keep nearly the full rate."""
+  targets = _settings().get('targets')
+  target = targets.get(game_id) if isinstance(targets, dict) else None
+  return target if isinstance(target, int) else None
+
+
+def _save_target(game_id, target):
+  settings = _settings()
+  targets = dict(settings.get('targets') or {})
+  if target is None:
+    targets.pop(game_id, None)
+  else:
+    targets[game_id] = target
+  set_setting(SETTINGS_KEY, {**settings, 'targets': targets})
 
 
 def _saved_tdp(game_id, ceiling):
@@ -257,6 +357,10 @@ class Autotune:
     import cpu_utils
     floor = cpu_utils.claw_tdp_range()[0]
     ceiling = cpu_utils.clamp_tdp_for_device(self.requested_tdp)
+    target = get_target(self.game_id)
+    if target:
+      self.tuner = TargetTuner(floor, ceiling, target)
+      return
     self._saved = _saved_tdp(self.game_id, ceiling) if self.remember else None
     self.tuner = Tuner(floor, ceiling, self._saved)
 
@@ -311,6 +415,20 @@ class Autotune:
     set_setting(SETTINGS_KEY, {**_settings(), 'enabled': bool(enabled)})
     self.update()
 
+  def set_target(self, target):
+    """Set the running game's target frame rate; None turns it off."""
+    if self.game_id == NO_GAME:
+      return
+    if target is not None:
+      target = max(TARGET_RANGE[0], min(TARGET_RANGE[1], int(target)))
+    _save_target(self.game_id, target)
+    if self.tuner:
+      if target and self.tuner.phase == TARGET:
+        self.tuner.set_target(target)
+      else:
+        self._new_tuner()
+        self._apply()
+
   def measure_again(self):
     if self.tuner:
       self.tuner.restart()
@@ -348,7 +466,12 @@ class Autotune:
 
   def get_state(self):
     tuner = self.tuner
-    state = {'enabled': is_enabled(), 'running': bool(tuner)}
+    state = {
+      'enabled': is_enabled(),
+      'running': bool(tuner),
+      'target': get_target(self.game_id),
+      'targetRange': TARGET_RANGE,
+    }
     if tuner:
       state.update({
         'phase': tuner.phase,

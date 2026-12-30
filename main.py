@@ -366,6 +366,14 @@ class Plugin:
       decky_plugin.logger.error(f'main#set_claw_autotune {e}')
       return False
 
+  async def set_claw_autotune_target(self, fps: int | None):
+    try:
+      autotune.set_target(fps)
+      return True
+    except Exception as e:
+      decky_plugin.logger.error(f'main#set_claw_autotune_target {e}')
+      return False
+
   async def claw_autotune_measure_again(self):
     try:
       autotune.measure_again()
