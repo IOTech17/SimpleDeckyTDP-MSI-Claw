@@ -10,10 +10,10 @@ export const clawGameListener = () => {
   let sentId: string | undefined;
 
   const intervalId = window.setInterval(() => {
-    const { id } = extractCurrentGameInfo();
+    const { id, displayName } = extractCurrentGameInfo();
     if (id === sentId) return;
     sentId = id;
-    setClawGame(id).catch(() => {
+    setClawGame(id, displayName).catch(() => {
       sentId = undefined; // try again on the next tick
     });
   }, GAME_INFO_POLL_INTERVAL_MS);

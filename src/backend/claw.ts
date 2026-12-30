@@ -42,11 +42,10 @@ export type ClawAutotuneState = {
   available: boolean;
   enabled: boolean;
   running: boolean;
-  phase?: "measure" | "lower" | "hold";
+  phase?: "compare" | "hold";
   tdp?: number;
   ceiling?: number;
   fps?: number | null;
-  maxFps?: number | null;
 };
 
 export type ClawVrrState = {
@@ -84,7 +83,10 @@ export const setClawGpuEfficiency = callable<[enabled: boolean], boolean>(
   "set_claw_gpu_efficiency",
 );
 
-export const setClawGame = callable<[gameId: string], void>("set_claw_game");
+export const setClawGame = callable<
+  [gameId: string, displayName: string],
+  void
+>("set_claw_game");
 
 export const setClawAutotune = callable<[enabled: boolean], boolean>(
   "set_claw_autotune",

@@ -351,10 +351,10 @@ class Plugin:
       decky_plugin.logger.error(f'main#set_claw_gpu_efficiency {e}')
       return False
 
-  async def set_claw_game(self, gameId):
+  async def set_claw_game(self, gameId, displayName = None):
     try:
       if claw_features.is_supported():
-        autotune.set_game(gameId)
+        autotune.set_game(gameId, displayName)
     except Exception as e:
       decky_plugin.logger.error(f'main#set_claw_game {e}')
 
@@ -410,7 +410,7 @@ class Plugin:
   async def _unload(self):
     decky_plugin.logger.info("SimpleDeckyTDP Unloading")
     # Back to the slider's TDP, and stop the frame log.
-    autotune.stop()
+    await autotune.shutdown()
 
   async def _uninstall(self):
     decky_plugin.logger.info("SimpleDeckyTDP Uninstalling")

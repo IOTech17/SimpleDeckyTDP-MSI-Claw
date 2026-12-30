@@ -16,7 +16,7 @@ import claw_features  # noqa: E402
 import claw_fps  # noqa: E402
 import cpu_utils  # noqa: E402
 import plugin_utils  # noqa: E402
-from claw_autotune import HOLD, LOWER, MEASURE, Tuner  # noqa: E402
+from claw_autotune import COMPARE, HOLD, Tuner  # noqa: E402
 from plugin_settings import set_setting  # noqa: E402
 
 
@@ -48,69 +48,63 @@ class TunerTests(unittest.TestCase):
 
   def test_finds_the_knee(self):
     tuner = self.tuner()
-    run(tuner, knee(17, 60, 3), 900)
-    self.assertEqual(tuner.phase, HOLD)
-    self.assertEqual(tuner.tdp, 16)  # 57 fps: exactly 5 % under the most
-    self.assertEqual(tuner.found['tdp'], 16)
-    self.assertEqual(tuner.max_fps, 60)
+    run(tuner, knee(17, 60, 3), 600)
+    self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 16))  # 57 fps: exactly 5 % less
 
   def test_frame_limited_game_goes_to_the_floor(self):
     tuner = self.tuner()
     run(tuner, lambda tdp: 60, 900)
     self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 8))
 
-  def test_steep_game_stays_near_the_ceiling(self):
-    tuner = self.tuner()
-    run(tuner, lambda tdp: 3 * tdp, 900)
-    self.assertEqual(tuner.phase, HOLD)
-    self.assertGreaterEqual(tuner.tdp, 28)
+  def test_power_limited_game_stays_near_the_ceiling(self):
+    tuner = self.tuner(ceiling=20)
+    run(tuner, lambda tdp: 6 * tdp, 600)
+    self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 19))  # 114 fps: exactly 5 % less
 
   def test_never_leaves_the_allowed_range(self):
     for slope in (0, 0.3, 1, 2.5):
-      tuner = self.tuner(ceiling=20)
-      used = run(tuner, knee(14, 50, slope), 3000)
+      used = run(self.tuner(ceiling=20), knee(14, 50, slope), 3000)
       self.assertGreaterEqual(min(used), 8)
       self.assertLessEqual(max(used), 20)
 
-  def test_one_bad_window_does_not_end_the_search(self):
-    tuner = self.tuner()
-    run(tuner, lambda tdp: 60, 32)
-    self.assertEqual(tuner.phase, LOWER)
-    lowered = tuner.tdp
-    run(tuner, lambda tdp: 50, 12)
-    self.assertEqual((tuner.phase, tuner.tdp), (LOWER, lowered))
-    run(tuner, lambda tdp: 60, 12)
-    self.assertLess(tuner.tdp, lowered)
+  def test_changing_scenes_do_not_lower_the_tdp(self):
+    # Severed Steel, 2026-12-31: 70 to 110 fps at a constant 20 W.
+    tuner = self.tuner(ceiling=20)
+    used = run(tuner, lambda tdp: (70 if tuner.clock.now % 34 < 17 else 110) * tdp / 20, 1700)
+    self.assertGreaterEqual(min(used), 17)
+    self.assertGreater(sum(tdp == 20 for tdp in used) / len(used), 0.8)
 
-  def test_loading_screen_is_skipped(self):
+  def test_loading_hitch_retakes_the_window(self):
+    tuner = self.tuner()
+    run(tuner, lambda tdp: 60, 8)
+    run(tuner, lambda tdp: 2, 1)
+    run(tuner, lambda tdp: 60, 1)
+    self.assertIsNone(tuner.reference)
+
+  def test_heavier_scene_raises_the_tdp(self):
+    tuner = self.tuner()
+    run(tuner, knee(15, 60, 3), 900)
+    held = tuner.tdp
+    run(tuner, knee(22, 60, 3), 900)
+    self.assertEqual((held, tuner.phase, tuner.tdp), (14, HOLD, 21))
+
+  def test_checks_get_rarer(self):
     tuner = self.tuner()
     run(tuner, lambda tdp: 60, 900)
-    run(tuner, lambda tdp: 5, 20)
-    self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 8))
+    self.assertGreater(tuner.interval, claw_autotune.FIRST_CHECK_S)
 
-  def test_new_scene_measures_again(self):
-    tuner = self.tuner()
-    run(tuner, lambda tdp: 60, 900)
-    run(tuner, lambda tdp: 40, 21)
-    self.assertEqual((tuner.phase, tuner.tdp), (MEASURE, 30))
-
-  def test_small_drop_in_hold_adds_a_watt(self):
-    tuner = self.tuner()
-    run(tuner, lambda tdp: 60, 900)
-    run(tuner, lambda tdp: 55, 20)
-    self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 9))
-    self.assertEqual(tuner.found['tdp'], 9)
-
-  def test_routine_check(self):
+  def test_searches_again_after_a_while(self):
     tuner = self.tuner()
     run(tuner, lambda tdp: 60, 900)
     tuner.clock.now += claw_autotune.RESCAN_S
     run(tuner, lambda tdp: 60, 10)
-    self.assertEqual(tuner.phase, MEASURE)
+    self.assertEqual((tuner.phase, tuner.tdp), (COMPARE, 30))
 
-  def test_saved_result_starts_in_hold(self):
-    tuner = self.tuner(saved={'tdp': 14, 'fps': 58, 'maxFps': 60})
+  def test_saved_result_is_used_then_checked(self):
+    tuner = self.tuner(saved=14)
     self.assertEqual((tuner.phase, tuner.tdp, tuner.learning), (HOLD, 14, False))
+    run(tuner, knee(20, 60, 3), 600)
+    self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 19))
 
   def test_ceiling_at_the_floor(self):
     tuner = self.tuner(ceiling=8)
@@ -129,6 +123,9 @@ class FakeReader:
 
   def stop(self):
     self.stopped = True
+
+  def clean_up(self):
+    pass
 
   def read(self):
     return self.fps
@@ -156,7 +153,8 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
       self.addCleanup(patcher.stop)
 
   async def asyncTearDown(self):
-    self.autotune.stop(apply=False)
+    self.autotune.requested_tdp = None
+    self.autotune.stop()
 
   def request(self, tdp):
     plugin_utils.set_tdp_for_tdp_profile({'tdp': tdp})
@@ -212,6 +210,16 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.request(25)
     self.assertFalse(self.autotune.learning())
     self.autotune.set_game('456')
+    self.assertTrue(self.autotune.learning())
+
+  async def test_launcher_results_are_not_remembered(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('2240841207', 'Heroic Games Launcher')
+    self.play(900)
+    self.assertEqual(self.applied[-1], 8)
+    self.autotune.set_game('default')
+    self.autotune.set_game('2240841207', 'Heroic Games Launcher')
     self.assertTrue(self.autotune.learning())
 
   async def test_stops_when_tdp_control_is_turned_off(self):
@@ -278,10 +286,12 @@ class FpsReaderTests(unittest.TestCase):
     self.log(os.path.basename(new), '.3,30,1\n')
     self.assertAlmostEqual(reader.read(), 1000 / 30)
     self.assertIsNone(reader.read())
-    self.log('mangoapp_2026-01-02_00-00-00_summary.csv', 'x')
     reader.stop()
+    self.log('mangoapp_2026-01-02_00-00-00_summary.csv', 'x')  # written late
+    next_game = self.log('mangoapp_2026-01-03_00-00-00.csv', HEADER)
+    reader.clean_up()
     self.assertEqual(self.sent[-1], b':logging=0;')
-    self.assertEqual(os.listdir(self.home), [os.path.basename(old)])
+    self.assertCountEqual(os.listdir(self.home), [os.path.basename(path) for path in (old, next_game)])
 
   def test_leaves_someone_elses_log_alone(self):
     path = self.log('mangoapp_2026-01-02_00-00-00.csv', HEADER + '100,10,1\n')

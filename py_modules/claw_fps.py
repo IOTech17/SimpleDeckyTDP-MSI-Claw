@@ -28,6 +28,7 @@ ACTIVE_S = 3
 # mangoapp also keeps every row in memory until its log stops, so start a new
 # file now and then.
 MAX_LOG_BYTES = 5_000_000
+CLEAN_UP_S = 3
 
 
 def _send(command):
@@ -47,6 +48,7 @@ class FpsReader:
     self.directory = directory or decky_plugin.DECKY_USER_HOME
     self._before = set()
     self._finished = set()
+    self._own = set()  # logs that appeared after we turned logging on
     self._owned = False
     self._path = None
     self._position = 0
@@ -76,25 +78,27 @@ class FpsReader:
     _send(b':logging=1;')
 
   def stop(self):
+    """Turn our log off. mangoapp writes a summary file a moment later, so call
+    clean_up() again after CLEAN_UP_S."""
     if self._owned:
+      self._find_log()
       _send(b':logging=0;')
-      self._delete_own_logs()
+      self.clean_up()
     self._owned = False
     self._path = None
 
-  def _own_files(self):
-    pattern = os.path.join(self.directory, 'mangoapp_*.csv')
-    return [path for path in glob.glob(pattern)
-            if path.replace('_summary.csv', '.csv') not in self._before]
-
-  def _delete_own_logs(self, keep=None):
-    for path in self._own_files():
-      if path == keep:
+  def clean_up(self, keep=None):
+    """Delete the logs we turned on, and their summaries."""
+    for log in self._own:
+      if log == keep:
         continue
-      try:
-        os.remove(path)
-      except OSError as e:
-        decky_plugin.logger.error(f'{__name__} could not delete {path}: {e}')
+      for path in (log, log[:-len('.csv')] + '_summary.csv'):
+        try:
+          os.remove(path)
+        except FileNotFoundError:
+          pass
+        except OSError as e:
+          decky_plugin.logger.error(f'{__name__} could not delete {path}: {e}')
 
   def _follow(self, path, at_end=False):
     self._path = path
@@ -107,10 +111,11 @@ class FpsReader:
     candidates = [path for path in self._logs() if path not in self._before | self._finished]
     if not candidates:
       return
+    self._own.update(candidates)
     newest = max(candidates)  # the name holds the start time
     if newest != self._path:
       self._follow(newest)
-      self._delete_own_logs(keep=newest)
+      self.clean_up(keep=newest)
 
   def read(self):
     """Average frame rate since the last call, or None without new frames."""

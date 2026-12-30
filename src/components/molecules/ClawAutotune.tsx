@@ -14,12 +14,11 @@ import {
 import t from "../../i18n/i18n";
 
 const PHASE_TEXT = {
-  measure: ["CLAW_AUTOTUNE_MEASURE", "Measuring"],
-  lower: ["CLAW_AUTOTUNE_LOWER", "Lowering"],
+  compare: ["CLAW_AUTOTUNE_COMPARE", "Comparing TDPs"],
   hold: ["CLAW_AUTOTUNE_HOLD", "Holding"],
 } as const;
 
-const statusText = ({ running, phase, fps, maxFps }: ClawAutotuneState) => {
+const statusText = ({ running, phase, fps }: ClawAutotuneState) => {
   if (!running || !phase) {
     return t("CLAW_AUTOTUNE_WAITING", "Starts with the next game.");
   }
@@ -27,8 +26,7 @@ const statusText = ({ running, phase, fps, maxFps }: ClawAutotuneState) => {
   if (typeof fps !== "number") {
     return t("CLAW_AUTOTUNE_NO_FPS", "Waiting for the frame rate");
   }
-  const rate = typeof maxFps === "number" ? `${fps} / ${maxFps}` : `${fps}`;
-  return `${t(key, fallback)}: ${rate} fps`;
+  return `${t(key, fallback)}: ${fps} fps`;
 };
 
 const ClawAutotune: FC<{
