@@ -8,8 +8,10 @@ import os
 import time
 
 import advanced_options
+import claw_gpu
 import decky_plugin
 import device_utils
+from claw_autotune import autotune
 from devices import msi_rgb, msi_wmi
 from plugin_settings import get_saved_settings, set_setting
 
@@ -63,7 +65,10 @@ def update_settings(**changes):
 # ---------------------------------------------------------------------------
 def burst_limit_for(tdp):
   """PL2 (watts) to use for a given PL1: the custom burst limit if enabled,
-  otherwise the TDP itself (upstream behaviour). Never below the TDP."""
+  otherwise the TDP itself (upstream behaviour). Never below the TDP.
+  No bursts while Autotune compares TDPs: they would hide what a TDP sustains."""
+  if autotune.learning():
+    return tdp
   settings = get_settings()
   burst = settings.get('burstLimit')
   if settings.get('burstEnabled') and isinstance(burst, int):
@@ -239,6 +244,16 @@ def set_platform_profile(profile):
 
 
 # ---------------------------------------------------------------------------
+# GPU efficiency mode
+# ---------------------------------------------------------------------------
+def set_gpu_efficiency(enabled):
+  if not claw_gpu.set_efficiency_mode(enabled):
+    return False
+  update_settings(gpuEfficiency=bool(enabled))
+  return True
+
+
+# ---------------------------------------------------------------------------
 # Lighting (never applied at startup/resume: the controller keeps it in flash)
 # ---------------------------------------------------------------------------
 def set_rgb(state):
@@ -278,6 +293,8 @@ def apply_saved():
       # No custom mode saved (e.g. after "Reset plugin settings") but the EC
       # still runs a custom curve: hand the fans back to the firmware.
       msi_wmi.set_fan_auto()
+    if settings.get('gpuEfficiency'):
+      claw_gpu.set_efficiency_mode(True)
   except Exception as e:
     decky_plugin.logger.error(f'{__name__} apply_saved {e}')
 
@@ -372,5 +389,10 @@ def get_state():
       'rpm': msi_wmi.fan_speeds_rpm(),
     },
     'rgb': msi_rgb.get_state(),
+    'gpuEfficiency': {
+      'supported': claw_gpu.supports_efficiency_mode(),
+      'enabled': claw_gpu.efficiency_mode_enabled(),
+    },
+    'autotune': {'available': bool(plugin_controls_tdp()), **autotune.get_state()},
     'conflicts': get_conflicts(),
   }

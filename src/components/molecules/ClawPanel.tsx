@@ -12,6 +12,7 @@ import {
   hueToColor,
   setClawBurst,
   setClawFanMode,
+  setClawGpuEfficiency,
   setClawPlatformProfile,
   setClawRgb,
 } from "../../backend/claw";
@@ -25,6 +26,8 @@ import {
   NotchLabel,
 } from "../atoms/DeckyFrontendLib";
 import ErrorBoundary from "../ErrorBoundary";
+import ClawAutotune from "./ClawAutotune";
+import ClawVrr from "./ClawVrr";
 import t from "../../i18n/i18n";
 
 const REFRESH_MS = 5000;
@@ -181,7 +184,8 @@ const ClawPanel = () => {
     return null;
   }
 
-  const { burst, platformProfile, fan, conflicts } = state;
+  const { burst, platformProfile, fan, conflicts, autotune, gpuEfficiency } =
+    state;
   const profiles = [FIRMWARE_PROFILE, ...platformProfile.choices];
   const profileIndex = Math.max(
     0,
@@ -204,6 +208,10 @@ const ClawPanel = () => {
             </DeckyRow>
           );
         })}
+
+        {autotune.available && (
+          <ClawAutotune state={autotune} track={track} />
+        )}
 
         {burst.supported && burst.range && (
           <>
@@ -309,6 +317,24 @@ const ClawPanel = () => {
             />
           </DeckyRow>
         )}
+
+        {gpuEfficiency.supported && (
+          <DeckyRow>
+            <DeckyToggle
+              label={label("CLAW_GPU_EFFICIENCY", "GPU efficiency mode")}
+              description={label(
+                "CLAW_GPU_EFFICIENCY_DESC",
+                "The GPU prefers its most efficient clock. Can save power in light games; may stutter at scene changes.",
+              )}
+              checked={gpuEfficiency.enabled}
+              onChange={(enabled: boolean) =>
+                track(() => setClawGpuEfficiency(enabled))
+              }
+            />
+          </DeckyRow>
+        )}
+
+        <ClawVrr />
 
         {rgb && (
           <>

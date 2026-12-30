@@ -18,6 +18,9 @@ Only the MSI Claw 8 EX AI+ is affected. On every other device the plugin behaves
 | CPU boost | on/off toggle | **Off / Smart / Full**. Smart caps P / E / LP E-cores at 72 / 70 / 58 % of each class's max clock (3.4 / 2.5 / 1.8 GHz on the CG3EM) so E-cores do not eat the iGPU's power budget |
 | Fans | - | **Auto / Quiet / Cool**. Presets derived from MSI's own curve: Quiet lowers the cool end and lets the fans stop when cool (as MSI's mode does) but keeps MSI's values for the two hottest points; Cool raises every point |
 | Performance mode | - | MSI's Eco / Balanced / Comfort / Sport modes, offered only when "Enable TDP Controls" is off (the plugin needs "custom" for its own TDP) |
+| Autotune | - | Optional. Finds the lowest TDP that keeps nearly the same frame rate in each game, with the TDP slider as the maximum (see below) |
+| GPU efficiency mode | - | Optional. The Intel driver's `power_saving` profile: prefers the GPU's efficient clock |
+| VRR range | - | Optional **30-120 Hz** instead of the 48-120 Hz the screen announces (Bazzite; needs a restart) |
 | Joystick lighting | - | On/off, effect, colour, speed, brightness (hid-msi driver) |
 | Conflict warnings | - | The panel warns when another tool (Handheld Daemon, upstream SimpleDeckyTDP, Steam's TDP limit, ...) overrides the TDP, fans or mode |
 | Default EPP | upstream default | `balance_power` |
@@ -29,6 +32,8 @@ The Claw controls (burst, fans, mode, lighting) are in the **MSI Claw** section 
 Notes:
 
 - **Why "custom" mode.** Measured on a retail unit under an all-core load: in MSI's own modes the embedded controller holds the power limit at the mode's value (25 W in Balanced), whatever is written to the firmware limits. In custom mode it lifts its ceiling, and the plugin's limits are enforced exactly (15.0 W and 30.0 W measured at 15 W and 30 W).
+- **Autotune** measures the frame rate at the slider's TDP for about 30 seconds, then lowers the TDP while the game stays within 5 % (or 2 fps) of it, and holds there. It adds power back if the frame rate drops, and measures again when the scene changes for good or every 20 minutes. Results are saved per game and per TDP. The frame rate comes from Steam's performance overlay (`mangoapp`), so it works in Game Mode only; the overlay can stay hidden. While a game runs it writes a temporary log, `~/mangoapp_*.csv`, and deletes it afterwards. With frame generation the rate includes generated frames. It changes the TDP only, never the CPU or GPU settings.
+- **VRR from 30 Hz** installs a corrected screen description (EDID) in `/etc/firmware/edid` and sets two kernel arguments with `rpm-ostree`. It only does so for the exact factory EDID of the Claw's PN8007QB1-2 panel. 30 Hz is below the range MSI announces: if the screen flickers, turn it off and restart. If the screen stays black, pick the previous entry in the boot menu, which starts without it. Turn it off before uninstalling if you can; the uninstall also removes it, but a restart is needed either way.
 - Smart boost appears only on an Intel CPU with exactly three core classes and needs CPU boost support. CPU controls appear with "Enable Manual CPU Controls" in Advanced Options.
 - Use the `powersave` governor with Smart. Under `performance` the caps act as fixed clocks.
 - If the firmware locks the MSR power limit, the plugin logs a single warning: TDP values above the locked limit then have no effect.
@@ -119,6 +124,10 @@ git remote add upstream https://github.com/aarron-lee/SimpleDeckyTDP.git
 git fetch upstream --tags
 git merge v1.0.9   # resolve conflicts, then run the checks above
 ```
+
+## Credits
+
+Autotune and the VRR fix are adapted from [ClawDeck](https://github.com/IHulkSmashI/ClawDeck), from its last MIT-licensed version. The EDID data comes from [Zendo-GIT's Intel VRR Range Fix](https://github.com/Zendo-GIT/Intel-Handheld-and-ARC-GPU-laboratory) (MIT). License texts: [py_modules/THIRD_PARTY_NOTICES.md](py_modules/THIRD_PARTY_NOTICES.md).
 
 ## About the Elloes "fix pack"
 

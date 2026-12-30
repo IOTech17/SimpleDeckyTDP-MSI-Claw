@@ -1,0 +1,322 @@
+"""Tests for Autotune: the search, its frame-rate source and the TDP override."""
+import asyncio
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+import stubs
+
+stubs.install()
+
+import advanced_options  # noqa: E402
+import claw_autotune  # noqa: E402
+import claw_features  # noqa: E402
+import claw_fps  # noqa: E402
+import cpu_utils  # noqa: E402
+import plugin_utils  # noqa: E402
+from claw_autotune import HOLD, LOWER, MEASURE, Tuner  # noqa: E402
+from plugin_settings import set_setting  # noqa: E402
+
+
+class Clock:
+  now = 0.0
+
+  def __call__(self):
+    return self.now
+
+
+def run(tuner, game, seconds):
+  """Feed the frame rate `game(tdp)` for some seconds; returns the TDPs used."""
+  used = []
+  for _ in range(seconds):
+    tuner.clock.now += 1
+    tuner.add(game(tuner.tdp))
+    used.append(tuner.tdp)
+  return used
+
+
+def knee(watts, fps, slope):
+  """A game that gives `fps` from `watts` up and loses `slope` fps per W below."""
+  return lambda tdp: fps - max(0, watts - tdp) * slope
+
+
+class TunerTests(unittest.TestCase):
+  def tuner(self, ceiling=30, saved=None):
+    return Tuner(8, ceiling, saved, Clock())
+
+  def test_finds_the_knee(self):
+    tuner = self.tuner()
+    run(tuner, knee(17, 60, 3), 900)
+    self.assertEqual(tuner.phase, HOLD)
+    self.assertEqual(tuner.tdp, 16)  # 57 fps: exactly 5 % under the most
+    self.assertEqual(tuner.found['tdp'], 16)
+    self.assertEqual(tuner.max_fps, 60)
+
+  def test_frame_limited_game_goes_to_the_floor(self):
+    tuner = self.tuner()
+    run(tuner, lambda tdp: 60, 900)
+    self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 8))
+
+  def test_steep_game_stays_near_the_ceiling(self):
+    tuner = self.tuner()
+    run(tuner, lambda tdp: 3 * tdp, 900)
+    self.assertEqual(tuner.phase, HOLD)
+    self.assertGreaterEqual(tuner.tdp, 28)
+
+  def test_never_leaves_the_allowed_range(self):
+    for slope in (0, 0.3, 1, 2.5):
+      tuner = self.tuner(ceiling=20)
+      used = run(tuner, knee(14, 50, slope), 3000)
+      self.assertGreaterEqual(min(used), 8)
+      self.assertLessEqual(max(used), 20)
+
+  def test_one_bad_window_does_not_end_the_search(self):
+    tuner = self.tuner()
+    run(tuner, lambda tdp: 60, 32)
+    self.assertEqual(tuner.phase, LOWER)
+    lowered = tuner.tdp
+    run(tuner, lambda tdp: 50, 12)
+    self.assertEqual((tuner.phase, tuner.tdp), (LOWER, lowered))
+    run(tuner, lambda tdp: 60, 12)
+    self.assertLess(tuner.tdp, lowered)
+
+  def test_loading_screen_is_skipped(self):
+    tuner = self.tuner()
+    run(tuner, lambda tdp: 60, 900)
+    run(tuner, lambda tdp: 5, 20)
+    self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 8))
+
+  def test_new_scene_measures_again(self):
+    tuner = self.tuner()
+    run(tuner, lambda tdp: 60, 900)
+    run(tuner, lambda tdp: 40, 21)
+    self.assertEqual((tuner.phase, tuner.tdp), (MEASURE, 30))
+
+  def test_small_drop_in_hold_adds_a_watt(self):
+    tuner = self.tuner()
+    run(tuner, lambda tdp: 60, 900)
+    run(tuner, lambda tdp: 55, 20)
+    self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 9))
+    self.assertEqual(tuner.found['tdp'], 9)
+
+  def test_routine_check(self):
+    tuner = self.tuner()
+    run(tuner, lambda tdp: 60, 900)
+    tuner.clock.now += claw_autotune.RESCAN_S
+    run(tuner, lambda tdp: 60, 10)
+    self.assertEqual(tuner.phase, MEASURE)
+
+  def test_saved_result_starts_in_hold(self):
+    tuner = self.tuner(saved={'tdp': 14, 'fps': 58, 'maxFps': 60})
+    self.assertEqual((tuner.phase, tuner.tdp, tuner.learning), (HOLD, 14, False))
+
+  def test_ceiling_at_the_floor(self):
+    tuner = self.tuner(ceiling=8)
+    run(tuner, lambda tdp: 30, 100)
+    self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 8))
+
+
+class FakeReader:
+  fps = 60
+
+  def __init__(self):
+    self.stopped = False
+
+  def start(self):
+    pass
+
+  def stop(self):
+    self.stopped = True
+
+  def read(self):
+    return self.fps
+
+
+class AutotuneTests(unittest.IsolatedAsyncioTestCase):
+  async def asyncSetUp(self):
+    self.applied = []
+    self.tdp_control = True
+    set_setting(claw_autotune.SETTINGS_KEY, {})
+    set_setting(claw_features.SETTINGS_KEY, {})
+    self.autotune = claw_autotune.Autotune()
+    for patcher in (
+      mock.patch.object(claw_autotune, 'FpsReader', FakeReader),
+      mock.patch.object(claw_features, 'is_supported', lambda: True),
+      mock.patch.object(advanced_options, 'tdp_control_enabled', lambda: self.tdp_control),
+      mock.patch.object(cpu_utils, 'claw_tdp_range', lambda: (8, 35)),
+      mock.patch.object(cpu_utils, 'clamp_tdp_for_device', lambda tdp: max(8, min(35, int(tdp)))),
+      mock.patch.object(cpu_utils, 'set_tdp', self.applied.append),
+      mock.patch.object(plugin_utils, 'set_tdp', self.applied.append),
+      mock.patch.object(plugin_utils, 'autotune', self.autotune),
+      mock.patch.object(claw_features, 'autotune', self.autotune),
+    ):
+      patcher.start()
+      self.addCleanup(patcher.stop)
+
+  async def asyncTearDown(self):
+    self.autotune.stop(apply=False)
+
+  def request(self, tdp):
+    plugin_utils.set_tdp_for_tdp_profile({'tdp': tdp})
+
+  def play(self, seconds):
+    for _ in range(seconds):
+      self.autotune.step()
+
+  async def test_does_nothing_when_off(self):
+    self.request(25)
+    self.autotune.set_game('123')
+    self.assertIsNone(self.autotune.tuner)
+    self.request(20)
+    self.assertEqual(self.applied, [25, 20])
+
+  async def test_polling_keeps_the_tuned_tdp(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.play(900)
+    self.request(25)
+    self.assertEqual(self.applied[-1], 8)
+
+  async def test_game_exit_restores_the_slider(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.play(900)
+    reader = self.autotune.reader
+    self.autotune.set_game('default')
+    self.assertEqual(self.applied[-1], 25)
+    self.assertTrue(reader.stopped)
+
+  async def test_new_slider_value_is_a_new_ceiling(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.play(900)
+    self.request(15)
+    self.assertEqual(self.applied[-1], 15)
+    self.assertTrue(self.autotune.learning())
+
+  async def test_result_is_remembered_per_ceiling(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.play(900)
+    self.autotune.set_game('default')
+    self.autotune.set_game('123')
+    self.assertEqual((self.autotune.tuner.tdp, self.autotune.learning()), (8, False))
+    self.request(20)
+    self.assertTrue(self.autotune.learning())
+    self.request(25)
+    self.assertFalse(self.autotune.learning())
+    self.autotune.set_game('456')
+    self.assertTrue(self.autotune.learning())
+
+  async def test_stops_when_tdp_control_is_turned_off(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.tdp_control = False
+    self.play(1)
+    self.assertIsNone(self.autotune.tuner)
+
+  async def test_no_bursts_while_learning(self):
+    claw_features.update_settings(burstEnabled=True, burstLimit=37)
+    self.assertEqual(claw_features.burst_limit_for(20), 37)
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.assertEqual(claw_features.burst_limit_for(20), 20)
+    self.play(900)
+    self.assertEqual(claw_features.burst_limit_for(20), 37)
+
+  async def test_loop_runs_and_ends(self):
+    with mock.patch.object(claw_autotune, 'SAMPLE_S', 0):
+      self.request(25)
+      self.autotune.set_enabled(True)
+      self.autotune.set_game('123')
+      task = self.autotune.task
+      for _ in range(900):
+        await asyncio.sleep(0)
+      self.assertEqual(self.autotune.tuner.phase, HOLD)
+      self.autotune.set_enabled(False)
+      await asyncio.wait([task])
+    self.assertEqual(self.applied[-1], 25)
+
+
+HEADER = 'os,cpu,gpu,ram,kernel,driver,cpuscheduler\nBazzite,CPU,GPU,1,7,Mesa,none\nfps,frametime,cpu_load\n'
+
+
+class FpsReaderTests(unittest.TestCase):
+  def setUp(self):
+    self.home = tempfile.mkdtemp(prefix='sdtdp-fps-')
+    self.addCleanup(shutil.rmtree, self.home, True)
+    self.sent = []
+    patcher = mock.patch.object(claw_fps, '_send', self.sent.append)
+    patcher.start()
+    self.addCleanup(patcher.stop)
+
+  def log(self, name, text, age=0):
+    path = os.path.join(self.home, name)
+    with open(path, 'a') as file:
+      file.write(text)
+    if age:
+      stamp = os.path.getmtime(path) - age
+      os.utime(path, (stamp, stamp))
+    return path
+
+  def test_averages_new_frames_and_cleans_up(self):
+    old = self.log('mangoapp_2026-01-01_00-00-00.csv', HEADER, age=100)
+    reader = claw_fps.FpsReader(self.home)
+    reader.start()
+    self.assertEqual(self.sent, [b':logging=1;'])
+    self.assertIsNone(reader.read())
+    new = self.log('mangoapp_2026-01-02_00-00-00.csv', HEADER + '100,10,1\n50,20,1\n33')
+    self.assertAlmostEqual(reader.read(), 2000 / 30)
+    self.log(os.path.basename(new), '.3,30,1\n')
+    self.assertAlmostEqual(reader.read(), 1000 / 30)
+    self.assertIsNone(reader.read())
+    self.log('mangoapp_2026-01-02_00-00-00_summary.csv', 'x')
+    reader.stop()
+    self.assertEqual(self.sent[-1], b':logging=0;')
+    self.assertEqual(os.listdir(self.home), [os.path.basename(old)])
+
+  def test_leaves_someone_elses_log_alone(self):
+    path = self.log('mangoapp_2026-01-02_00-00-00.csv', HEADER + '100,10,1\n')
+    reader = claw_fps.FpsReader(self.home)
+    reader.start()
+    self.log(os.path.basename(path), '50,20,1\n')
+    self.assertAlmostEqual(reader.read(), 50)
+    reader.stop()
+    self.assertEqual(self.sent, [])
+    self.assertTrue(os.path.exists(path))
+
+  def test_starts_a_new_file_when_large(self):
+    reader = claw_fps.FpsReader(self.home)
+    reader.start()
+    first = self.log('mangoapp_2026-01-02_00-00-00.csv', HEADER + '100,10,1\n')
+    with mock.patch.object(claw_fps, 'MAX_LOG_BYTES', 10):
+      self.assertAlmostEqual(reader.read(), 100)
+    self.assertEqual(self.sent[-1], b':logging=0;')
+    self.assertIsNone(reader.read())
+    self.assertEqual(self.sent[-1], b':logging=1;')
+    self.log('mangoapp_2026-01-02_00-00-05.csv', HEADER + '50,20,1\n')
+    self.assertAlmostEqual(reader.read(), 50)
+    self.assertFalse(os.path.exists(first))
+
+  def test_asks_again_when_the_log_stops(self):
+    reader = claw_fps.FpsReader(self.home)
+    reader.start()
+    path = self.log('mangoapp_2026-01-02_00-00-00.csv', HEADER + '100,10,1\n')
+    reader.read()
+    reader._last_rows -= claw_fps.RETRY_S + 1
+    reader.read()
+    self.assertEqual(self.sent, [b':logging=1;', b':logging=1;'])
+    reader.stop()
+    self.assertFalse(os.path.exists(path))
+
+
+if __name__ == '__main__':
+  unittest.main()

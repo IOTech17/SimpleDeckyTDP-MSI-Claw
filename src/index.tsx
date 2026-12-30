@@ -8,6 +8,7 @@ import {
   resumeFromSuspendEventListener,
   suspendEventListener,
 } from "./steamListeners";
+import { clawGameListener } from "./clawGameListener";
 import { updateInitialLoad } from "./redux-modules/settingsSlice";
 
 import { cleanupAction } from "./redux-modules/extraActions";
@@ -36,6 +37,7 @@ export default definePlugin(() => {
   });
 
   const unregisterCurrentGameListener = currentGameInfoListener();
+  const unregisterClawGameListener = clawGameListener();
   const unregisterResumeListener = resumeFromSuspendEventListener();
   const unregisterSuspendListener = suspendEventListener();
 
@@ -54,6 +56,7 @@ export default definePlugin(() => {
         store.dispatch(cleanupAction());
         // if (unpatch) unpatch();
         if (unregisterCurrentGameListener) unregisterCurrentGameListener();
+        unregisterClawGameListener();
         if (
           unregisterAcPowerListener &&
           typeof unregisterAcPowerListener === "function"

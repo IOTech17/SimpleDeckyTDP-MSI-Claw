@@ -8,6 +8,7 @@ from gpu_utils import set_gpu_frequency_range
 from smart_boost import supports_smart_boost, set_smart_boost_caps
 import power_utils
 import charge_limit
+from claw_autotune import autotune
 
 SCALING_DRIVER = get_scaling_driver()
 
@@ -94,7 +95,7 @@ def set_tdp_for_tdp_profile(tdp_profile):
   if tdp_profile.get('tdp'):
     try:
       with plugin_timeout.time_limit(3):
-        set_tdp(tdp_profile.get('tdp'))
+        set_tdp(autotune.effective_tdp(tdp_profile.get('tdp')))
     except Exception as e:
       decky_plugin.logger.error(f'main#set_tdp_for_tdp_profile timeout {e}')
 

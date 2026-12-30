@@ -118,5 +118,20 @@
   "CLAW_RGB_COLOR": "Color (hue)",
   "CLAW_RGB_SPEED": "Speed",
   "CLAW_RGB_BRIGHTNESS": "Brightness",
-  "CLAW_BURST_BELOW_TDP": "At or below the TDP: bursts use the TDP."
+  "CLAW_BURST_BELOW_TDP": "At or below the TDP: bursts use the TDP.",
+  "CLAW_AUTOTUNE": "Autotune",
+  "CLAW_AUTOTUNE_DESC": "Finds the lowest TDP that keeps nearly the same frame rate in each game. The TDP slider is the maximum.",
+  "CLAW_AUTOTUNE_WAITING": "Starts with the next game.",
+  "CLAW_AUTOTUNE_NO_FPS": "Waiting for the frame rate",
+  "CLAW_AUTOTUNE_MEASURE": "Measuring",
+  "CLAW_AUTOTUNE_LOWER": "Lowering",
+  "CLAW_AUTOTUNE_HOLD": "Holding",
+  "CLAW_AUTOTUNE_AGAIN": "Measure again",
+  "CLAW_GPU_EFFICIENCY": "GPU efficiency mode",
+  "CLAW_GPU_EFFICIENCY_DESC": "The GPU prefers its most efficient clock. Can save power in light games; may stutter at scene changes.",
+  "CLAW_VRR": "VRR from 30 Hz",
+  "CLAW_VRR_DESC": "Smoother below 48 fps. Changes a system setting and needs a restart. Turn it off if the screen flickers.",
+  "CLAW_VRR_BUSY": "Working. This can take a few minutes.",
+  "CLAW_VRR_RESTART": "Restart the Claw to apply this.",
+  "CLAW_VRR_FAILED": "Failed"
 }
