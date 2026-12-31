@@ -125,6 +125,8 @@
   "CLAW_AUTOTUNE_NO_FPS": "Waiting for the frame rate",
   "CLAW_AUTOTUNE_COMPARE": "Comparing TDPs",
   "CLAW_AUTOTUNE_HOLD": "Holding",
+  "CLAW_AUTOTUNE_MAX_TDP": "Maximum TDP (Watts)",
+  "CLAW_AUTOTUNE_IN_USE": "Autotune now uses",
   "CLAW_AUTOTUNE_FOLLOW": "Following the target",
   "CLAW_AUTOTUNE_SHORT": "Not reached at the maximum TDP",
   "CLAW_AUTOTUNE_TARGET": "Target frame rate",

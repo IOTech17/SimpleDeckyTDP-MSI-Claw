@@ -1,10 +1,11 @@
 // "MSI Claw" panel: burst limit, performance mode, fans, joystick lighting and
 // warnings about other tools fighting the plugin. Self-contained (local state,
 // direct backend calls) so upstream merges never touch it.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { debounce } from "lodash";
 import {
+  ClawAutotuneState,
   ClawRgbState,
   ClawState,
   colorToHue,
@@ -88,7 +89,9 @@ const fanLabel = (mode: string) =>
     performance: label("CLAW_FAN_PERFORMANCE", "Cool"),
   })[mode] || mode;
 
-const ClawPanel = () => {
+const ClawPanel: FC<{
+  onAutotune: (autotune: ClawAutotuneState | null) => void;
+}> = ({ onAutotune }) => {
   const [state, setState] = useState<ClawState | null>(null);
   const [rgb, setRgb] = useState<ClawRgbState | null>(null);
   const [burstLimit, setBurstLimit] = useState<number | null>(null);
@@ -102,14 +105,18 @@ const ClawPanel = () => {
     try {
       const next = await getClawState();
       setState(next);
+      onAutotune(
+        next.supported && next.autotune.available ? next.autotune : null,
+      );
       if (next.supported) {
         setRgb(next.rgb);
         setBurstLimit(next.burst.limit);
       }
     } catch {
       setState({ supported: false });
+      onAutotune(null);
     }
-  }, []);
+  }, [onAutotune]);
 
   useEffect(() => {
     refresh();
@@ -209,9 +216,7 @@ const ClawPanel = () => {
           );
         })}
 
-        {autotune.available && (
-          <ClawAutotune state={autotune} track={track} />
-        )}
+        {autotune.available && <ClawAutotune state={autotune} track={track} />}
 
         {burst.supported && burst.range && (
           <>
