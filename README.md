@@ -14,7 +14,7 @@ Only the MSI Claw 8 EX AI+ is affected. On every other device the plugin behaves
 |---|---|---|
 | TDP slider | 3 W to firmware max (capped at 40 W) | **8-35 W**, read from MSI's firmware (`ppt_pl1_spl`) when the `msi-wmi-platform` driver is loaded; the backend clamps every write |
 | Power limits | RAPL, one domain (MMIO, or MSR if MMIO is missing) | MSI **custom** shift mode + firmware PPT limits + **both** RAPL domains, ordered so PL1 never exceeds PL2 (see below) |
-| Burst limit | - | Optional **PL2** above the TDP (9-45 W) for short loads; off means PL2 = TDP |
+| Burst limit | - | Optional **PL2** above the TDP (9-45 W) for short loads; off means PL2 = TDP. Measured in one power-limited scene at 10 W + 2 W: a boost for about 14 s, then a drop below the normal rate, no gain on average |
 | CPU boost | on/off toggle | **Off / Smart / Full**. Smart caps P / E / LP E-cores at 72 / 70 / 58 % of each class's max clock (3.4 / 2.5 / 1.8 GHz on the CG3EM) so the CPU leaves more of the power budget to the iGPU |
 | Fans | - | **Auto / Quiet / Cool**. Presets derived from MSI's own curve: Quiet lowers the cool end and lets the fans stop when cool (as MSI's mode does) but keeps MSI's values for the two hottest points; Cool raises every point |
 | Performance mode | - | MSI's Eco / Balanced / Comfort / Sport modes, offered only when "Enable TDP Controls" is off (the plugin needs "custom" for its own TDP) |
