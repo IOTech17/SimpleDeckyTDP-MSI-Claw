@@ -612,7 +612,7 @@ class Autotune:
     watts = self.power.read()
     if self.gpu.flagged:
       watts = None  # short peaks can hit the limit while the mean stays below
-    if self._is_hitch(fps, limited):
+    if self._is_hitch(fps):
       return
     tuner.add(fps, busy, limited, watts)
     if (tuner.tdp, tuner.learning) != before:
@@ -626,13 +626,13 @@ class Autotune:
         self._saved = result
         _save_tdp(self.game_id, tuner.ceiling, result)
 
-  def _is_hitch(self, fps, limited):
+  def _is_hitch(self, fps):
     """One stuck frame in a second that was fine otherwise: more power does not
     help, so a target does not react. A game that keeps stuttering is judged as
     usual: less power may be the cause."""
     tuner = self.tuner
     rest = self.reader.without_hitch
-    hitch = tuner.phase == TARGET and not limited and rest is not None \
+    hitch = tuner.phase == TARGET and tuner.limited_s < WARN_S and rest is not None \
       and fps < TARGET_LOW * tuner.target <= rest
     self._since_hitch = 0 if hitch else self._since_hitch + 1
     if self._since_hitch >= HITCH_CLEAR_S:
