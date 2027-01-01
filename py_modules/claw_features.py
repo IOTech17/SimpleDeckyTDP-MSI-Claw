@@ -294,9 +294,10 @@ def restore_rgb():
   compared = RGB_FIELDS if chosen.get('enabled') else ('enabled',)
   if all(current[name] == chosen.get(name) for name in compared):
     return False
-  msi_rgb.set_state({name: chosen[name] for name in compared if name in chosen})
-  decky_plugin.logger.info(f'{__name__} joystick lighting put back')
-  return True
+  current = msi_rgb.set_state({name: chosen[name] for name in compared if name in chosen})
+  restored = bool(current) and all(current[name] == chosen.get(name) for name in compared)
+  decky_plugin.logger.info(f'{__name__} joystick lighting put back: {restored}')
+  return restored
 
 
 # ---------------------------------------------------------------------------
