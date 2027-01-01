@@ -248,7 +248,9 @@ class LoadReaderTests(unittest.TestCase):
       patcher.start()
       self.addCleanup(patcher.stop)
 
-  def set(self, idle, reasons):
+  def set(self, idle, reasons, clock=1000):
+    stubs.write(os.path.join(self.gt, 'freq0/act_freq'), str(clock))
+    stubs.write(os.path.join(self.gt, 'freq0/rp0_freq'), '2300')
     stubs.write(os.path.join(self.gt, 'gtidle/idle_residency_ms'), str(idle))
     stubs.write(os.path.join(self.gt, 'freq0/throttle/reasons'), reasons)
 
@@ -264,6 +266,12 @@ class LoadReaderTests(unittest.TestCase):
     self.now += 1
     self.set(10, 'thermal')  # the counter started again
     self.assertEqual(reader.read(), (None, False))
+
+  def test_boosting_into_the_limit_is_not_a_shortage(self):
+    reader = claw_gpu.LoadReader()
+    for clock, limited in ((2300, False), (1000, True), (0, False), ('', None)):
+      self.set(5000, 'pl2', clock)
+      self.assertEqual(reader.read()[1], limited)
 
   def test_unknown_when_it_cannot_be_read(self):
     self.assertEqual(claw_gpu.LoadReader().read(), (None, None))

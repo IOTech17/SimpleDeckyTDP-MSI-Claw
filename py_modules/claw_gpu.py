@@ -14,6 +14,9 @@ import time
 import decky_plugin
 
 GT_GLOB = '/sys/class/drm/card[0-9]*/device/tile0/gt0'
+# With power to spare the GPU boosts to its top clock and can touch the power limit
+# there. Short of power it is held well below: about 1000 of 2300 MHz in a game.
+SLOW_SHARE = 0.7
 POWER_PROFILE_GLOB = f'{GT_GLOB}/freq0/power_profile'
 BASE = 'base'
 POWER_SAVING = 'power_saving'
@@ -64,8 +67,8 @@ def set_efficiency_mode(enabled):
 
 
 class LoadReader:
-  """How busy the GPU was since the last read, and whether the power limit
-  slowed it down."""
+  """How busy the GPU was since the last read, and whether the power limit holds
+  it at a low clock."""
 
   def __init__(self):
     paths = sorted(glob.glob(GT_GLOB))
@@ -90,5 +93,10 @@ class LoadReader:
     if before and self._last and now > before[0] and self._last[1] >= before[1]:
       busy = max(0.0, 100 * (1 - (self._last[1] - before[1]) / (now - before[0])))
     reasons = self._text('freq0/throttle/reasons')
-    # Both power limits: which one acts depends on the burst limit.
-    return busy, ('pl1' in reasons or 'pl2' in reasons) if reasons else None
+    clock, top = self._text('freq0/act_freq'), self._text('freq0/rp0_freq')
+    if not reasons or not clock.isdigit() or not top.isdigit():
+      return busy, None
+    # Both power limits: which one acts depends on the burst limit. The clock
+    # reads 0 while the GPU sleeps.
+    limited = 'pl1' in reasons or 'pl2' in reasons
+    return busy, limited and 0 < int(clock) < SLOW_SHARE * int(top)
