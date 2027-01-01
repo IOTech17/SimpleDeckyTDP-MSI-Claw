@@ -96,7 +96,8 @@ class LoadReader:
     clock, top = self._text('freq0/act_freq'), self._text('freq0/rp0_freq')
     if not reasons or not clock.isdigit() or not top.isdigit():
       return busy, None
-    # Both power limits: which one acts depends on the burst limit. The clock
-    # reads 0 while the GPU sleeps.
+    # Both power limits: which one acts depends on the burst limit.
     limited = 'pl1' in reasons or 'pl2' in reasons
-    return busy, limited and 0 < int(clock) < SLOW_SHARE * int(top)
+    if limited and not 0 < int(clock) < SLOW_SHARE * int(top):
+      return busy, None  # boosting into the limit, or asleep: says nothing
+    return busy, limited

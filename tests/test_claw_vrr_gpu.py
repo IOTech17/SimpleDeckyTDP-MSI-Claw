@@ -269,7 +269,7 @@ class LoadReaderTests(unittest.TestCase):
 
   def test_boosting_into_the_limit_is_not_a_shortage(self):
     reader = claw_gpu.LoadReader()
-    for clock, limited in ((2300, False), (1000, True), (0, False), ('', None)):
+    for clock, limited in ((2300, None), (1000, True), (0, None), ('', None)):
       self.set(5000, 'pl2', clock)
       self.assertEqual(reader.read()[1], limited)
 
