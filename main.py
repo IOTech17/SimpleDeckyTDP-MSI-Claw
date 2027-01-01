@@ -26,6 +26,18 @@ import i18n
 
 # Delay before re-applying fan/profile settings after resume (EC resets late).
 CLAW_RESUME_DELAY_S = 4
+# When to check the lighting after Steam started or the Claw woke up. Steam sets
+# it about a second after its own start.
+CLAW_RGB_CHECKS_S = (5, 20)
+
+def check_claw_rgb():
+  def check():
+    try:
+      claw_features.restore_rgb()
+    except Exception as e:
+      decky_plugin.logger.error(f'main#check_claw_rgb {e}')
+  for delay in CLAW_RGB_CHECKS_S:
+    asyncio.get_running_loop().call_later(delay, check)
 
 class Plugin:
 
@@ -192,6 +204,7 @@ class Plugin:
       claw_features.forget_applied_tdp()
       autotune.resumed()
       asyncio.get_running_loop().call_later(CLAW_RESUME_DELAY_S, claw_features.apply_saved)
+      check_claw_rgb()
     decky_plugin.logger.info(f'main#on_resume complete')
 
   async def persist_cpu_boost(self, cpuBoost, gameId, smartBoost = False):
@@ -343,6 +356,11 @@ class Plugin:
     except Exception as e:
       decky_plugin.logger.error(f'main#set_claw_rgb {e}')
       return None
+
+  async def claw_ui_started(self):
+    """Steam's interface (re)started and loaded the plugin."""
+    if claw_features.is_supported():
+      check_claw_rgb()
 
   async def set_claw_gpu_efficiency(self, enabled: bool):
     try:

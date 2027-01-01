@@ -82,6 +82,8 @@ export const setClawRgb = callable<
   ClawRgbState | null
 >("set_claw_rgb");
 
+export const clawUiStarted = callable<[], void>("claw_ui_started");
+
 export const setClawGpuEfficiency = callable<[enabled: boolean], boolean>(
   "set_claw_gpu_efficiency",
 );

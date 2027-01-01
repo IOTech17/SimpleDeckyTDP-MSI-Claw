@@ -405,6 +405,35 @@ class RgbTest(FakeClaw):
     state = claw_features.set_rgb({'enabled': True, 'brightness': 0})
     self.assertEqual(state['brightness'], 0)
 
+  def test_choice_is_put_back_after_steam_changed_it(self):
+    claw_features.set_rgb({'enabled': True, 'effect': 'rainbow', 'color': [100, 0, 0], 'brightness': 40})
+    self.assertFalse(claw_features.restore_rgb())  # nothing changed: no write
+    for name, value in (('enabled', 'false'), ('effect', 'monocolor'), ('multi_intensity', '0 0 100'),
+                        ('brightness', 0)):
+      stubs.write(os.path.join(self.led, name), value)
+    self.assertTrue(claw_features.restore_rgb())
+    state = msi_rgb.get_state()
+    self.assertEqual((state['enabled'], state['effect'], state['color'], state['brightness']),
+                     (True, 'rainbow', [100, 0, 0], 40))
+
+  def test_lighting_turned_off_stays_off(self):
+    claw_features.set_rgb({'enabled': False})
+    stubs.write(os.path.join(self.led, 'effect'), 'rainbow')
+    self.assertFalse(claw_features.restore_rgb())
+    stubs.write(os.path.join(self.led, 'enabled'), 'true')
+    written, patcher = self._record_writes()
+    with patcher:
+      self.assertTrue(claw_features.restore_rgb())
+    self.assertEqual(written, [('enabled', '0')])
+
+  def test_steams_lighting_is_left_alone_without_a_choice(self):
+    written, patcher = self._record_writes()
+    with patcher:
+      self.assertFalse(claw_features.restore_rgb())
+      self.assertIsNone(claw_features.set_rgb({'effect': 'disco'}))  # refused: not remembered
+      self.assertFalse(claw_features.restore_rgb())
+    self.assertEqual(written, [])
+
   def test_not_touched_at_startup(self):
     with mock.patch.object(msi_rgb, '_write') as write:
       claw_features.apply_saved()

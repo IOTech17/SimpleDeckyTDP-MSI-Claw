@@ -9,6 +9,7 @@ import {
   suspendEventListener,
 } from "./steamListeners";
 import { clawGameListener } from "./clawGameListener";
+import { clawUiStarted } from "./backend/claw";
 import { updateInitialLoad } from "./redux-modules/settingsSlice";
 
 import { cleanupAction } from "./redux-modules/extraActions";
@@ -38,6 +39,7 @@ export default definePlugin(() => {
 
   const unregisterCurrentGameListener = currentGameInfoListener();
   const unregisterClawGameListener = clawGameListener();
+  clawUiStarted().catch(() => {}); // only restores the joystick lighting
   const unregisterResumeListener = resumeFromSuspendEventListener();
   const unregisterSuspendListener = suspendEventListener();
 

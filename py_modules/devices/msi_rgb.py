@@ -13,8 +13,8 @@ drivers/hid/hid-msi.c). The LED is a multicolor LED class device named
 
 Every change is written to the controller MCU *and synced to its flash*, so the
 settings survive reboots and other operating systems. To avoid needless flash
-writes this module only writes attributes whose value actually changes, and
-the plugin never writes lighting at startup or resume.
+writes the plugin writes lighting on its own only when Steam or a sleep changed
+it (claw_features.restore_rgb).
 """
 import glob
 import os

@@ -20,6 +20,7 @@ SETTINGS_KEY = 'msiClaw'
 DEFAULT_FIRMWARE_PROFILE = 'balanced'
 # Lighting brightness used when it is turned on while reading 0.
 DEFAULT_RGB_BRIGHTNESS = 50
+RGB_FIELDS = ('enabled', 'effect', 'speed', 'color', 'brightness')
 
 FAN_AUTO = 'auto'
 FAN_QUIET = 'quiet'
@@ -259,7 +260,8 @@ def set_gpu_efficiency(enabled):
 
 
 # ---------------------------------------------------------------------------
-# Lighting (never applied at startup/resume: the controller keeps it in flash)
+# Lighting. Steam applies its own setting for the same LEDs each time it starts,
+# so restore_rgb puts the choice made here back afterwards.
 # ---------------------------------------------------------------------------
 def set_rgb(state):
   if not isinstance(state, dict):
@@ -275,7 +277,26 @@ def set_rgb(state):
   result = msi_rgb.set_state(state)
   if result and result['brightness'] and result['brightness'] != get_settings().get('rgbBrightness'):
     update_settings(rgbBrightness=result['brightness'])
+  if result and all(result[name] == value for name, value in state.items() if name in RGB_FIELDS):
+    chosen = {name: result[name] for name in RGB_FIELDS}
+    if chosen != get_settings().get('rgb'):
+      update_settings(rgb=chosen)
   return result
+
+
+def restore_rgb():
+  """Put the lighting chosen in the plugin back if something changed it. Writes
+  only a difference: each write also goes to the controller's flash."""
+  chosen = get_settings().get('rgb')
+  current = msi_rgb.get_state()
+  if not isinstance(chosen, dict) or not current:
+    return False
+  compared = RGB_FIELDS if chosen.get('enabled') else ('enabled',)
+  if all(current[name] == chosen.get(name) for name in compared):
+    return False
+  msi_rgb.set_state({name: chosen[name] for name in compared if name in chosen})
+  decky_plugin.logger.info(f'{__name__} joystick lighting put back')
+  return True
 
 
 # ---------------------------------------------------------------------------
