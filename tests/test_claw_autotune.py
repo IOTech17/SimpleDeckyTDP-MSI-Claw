@@ -158,6 +158,16 @@ class TargetTunerTests(unittest.TestCase):
     used = run(tuner, game, 60)
     self.assertTrue(all(tdp <= 12 for tdp in used[10:]), used)
 
+  def test_menu_then_heavier_game_settles(self):
+    for load in (0, 8):
+      for start in range(300, 330):
+        for slope in (2.5, 3, 4):
+          tuner = self.tuner()
+          run(tuner, lambda tdp: 60, start)
+          run(tuner, lambda tdp: 3, load)
+          used = run(tuner, lambda tdp: min(60, slope * tdp), 400)
+          self.assertGreaterEqual(min(used[200:]), 60 / slope - 2)
+
   def test_out_of_reach_stays_at_the_ceiling(self):
     used = run(self.tuner(target=120), lambda tdp: 3 * tdp, 300)
     self.assertEqual(set(used), {25})
@@ -314,6 +324,8 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.autotune.reader.fps = None
     self.play(claw_autotune.BLIND_S)
     self.assertEqual(self.applied[-1], 25)
+    state = self.autotune.get_state()
+    self.assertEqual((state['tdp'], state['fps']), (25, None))
     self.request(25)
     self.assertEqual(self.applied[-1], 25)
     self.autotune.reader.fps = 60
@@ -463,6 +475,13 @@ class FpsReaderTests(unittest.TestCase):
     self.assertEqual(self.sent[-1], b':logging=1;')
     self.log('mangoapp_2026-01-02_00-00-09.csv', HEADER + '100,10,1\n')
     self.assertAlmostEqual(reader.read(), 100)
+
+  def test_ignores_a_damaged_log_setting(self):
+    for damaged in ([], {}, 5, '/etc/passwd'):
+      set_setting(claw_fps.LOG_SETTING, damaged)
+      reader = claw_fps.FpsReader(self.home)
+      reader.start()
+      self.assertEqual(reader._own, set())
 
   def test_leaves_someone_elses_log_alone(self):
     path = self.log('mangoapp_2026-01-02_00-00-00.csv', HEADER + '100,10,1\n')

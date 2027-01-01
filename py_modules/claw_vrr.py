@@ -61,7 +61,9 @@ BLOCK = 128
 DISPLAYID_TAG = 0x70
 # Rebuilding the initramfs takes a minute or more.
 COMMAND_TIMEOUT_S = 900
-# Uninstall: rpm-ostree may be busy with something else.
+# Uninstall: Decky also uninstalls a plugin to update it, so wait and see if it
+# comes back. Then rpm-ostree may be busy with something else.
+REMOVE_DELAY_S = 120
 REMOVE_TRIES = 20
 REMOVE_RETRY_S = 30
 
@@ -366,18 +368,23 @@ def remove_if_ours():
     return
   if not os.path.exists(_edid_path()) and not _overrides(_booted_args())[0]:
     return
+  plugin = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
   directory = tempfile.mkdtemp(prefix='sdtdp-claw-vrr-', dir='/run')  # root only
   script = os.path.join(directory, 'remove_vrr.py')
   shutil.copyfile(os.path.abspath(__file__), script)
-  ok, output = _run(['systemd-run', '--no-block', '--collect', '/usr/bin/python3', '-I', '-B', script])
+  ok, output = _run(['systemd-run', '--no-block', '--collect', '/usr/bin/python3', '-I', '-B', script, plugin])
   if not ok:
     logger.error(f'{__name__} could not start the removal: {output}')
     shutil.rmtree(directory, ignore_errors=True)
 
 
-def _remove_from_copy():
+def _remove_from_copy(plugin):
   logging.basicConfig(level=logging.INFO)
+  time.sleep(REMOVE_DELAY_S)
   for _ in range(REMOVE_TRIES):
+    if os.path.exists(plugin):
+      logger.info('the plugin is installed again, nothing removed')
+      break
     if set_enabled(False):
       break
     time.sleep(REMOVE_RETRY_S)
@@ -385,4 +392,4 @@ def _remove_from_copy():
 
 
 if __name__ == '__main__' and os.path.basename(sys.argv[0]) == 'remove_vrr.py':
-  _remove_from_copy()
+  _remove_from_copy(sys.argv[1])

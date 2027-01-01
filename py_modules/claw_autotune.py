@@ -278,7 +278,9 @@ class TargetTuner:
       # The load is over: go back instead of walking down from the ceiling.
       self.loading = False
       if self.steady < self.tdp:
-        return self._set_tdp(self.steady)
+        # Once: if it is not enough now, this was a heavier scene, not a load.
+        back, self.steady = self.steady, self.tdp
+        return self._set_tdp(back)
     self.steady = self.tdp
     if self.tdp <= self.floor:
       return
@@ -565,11 +567,12 @@ class Autotune:
       'targetRange': TARGET_RANGE,
     }
     if tuner:
+      blind = self._silent >= BLIND_S
       state.update({
         'phase': tuner.phase,
-        'tdp': tuner.tdp,
+        'tdp': tuner.ceiling if blind else tuner.tdp,
         'ceiling': tuner.ceiling,
-        'fps': round(tuner.fps) if tuner.fps else None,
+        'fps': round(tuner.fps) if tuner.fps and not blind else None,
       })
     return state
 

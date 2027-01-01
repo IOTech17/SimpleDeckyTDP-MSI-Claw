@@ -78,7 +78,9 @@ class FpsReader:
     self._before = set(self._logs())
     self._last_rows = time.monotonic()
     leftover = get_saved_settings().get(LOG_SETTING)
-    if leftover in self._before:
+    if not isinstance(leftover, str) or leftover not in self._before:
+      leftover = None
+    else:
       self._own.add(leftover)
     foreign = [path for path in self._before - self._own if self._is_active(path)]
     if foreign:
@@ -86,7 +88,7 @@ class FpsReader:
       self._follow(foreign[0], at_end=True)
       return
     self._owned = True
-    if leftover in self._before:
+    if leftover:
       self._rotate()
       self.clean_up()
       return

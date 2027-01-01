@@ -162,13 +162,20 @@ class VrrTests(unittest.TestCase):
       claw_vrr.remove_if_ours()
     self.assertEqual((len(commands), commands[0][0]), (1, 'systemd-run'))
     # The copy must work without the plugin. No rpm-ostree here: it gives up.
-    script = commands[0][-1]
+    script, plugin = commands[0][-2:]
+    self.assertTrue(os.path.exists(os.path.join(plugin, 'main.py')))
     with open(script, encoding='utf-8') as file:
-      source = file.read().replace('REMOVE_TRIES = 20', 'REMOVE_TRIES = 1').replace('REMOVE_RETRY_S = 30', 'REMOVE_RETRY_S = 0')
-    with open(script, 'w', encoding='utf-8') as file:
-      file.write(source)
-    result = subprocess.run(['python3', '-I', '-B', script], capture_output=True, text=True, check=False)
-    self.assertEqual((result.returncode, os.listdir(run_dir)), (0, []), result.stderr)
+      source = file.read().replace('REMOVE_DELAY_S = 120', 'REMOVE_DELAY_S = 0').replace('REMOVE_TRIES = 20', 'REMOVE_TRIES = 1').replace('REMOVE_RETRY_S = 30', 'REMOVE_RETRY_S = 0')
+    for path in (plugin, os.path.join(self.tmp, 'gone')):
+      with open(script, 'w', encoding='utf-8') as file:
+        file.write(source)
+      result = subprocess.run(['python3', '-I', '-B', script, path], capture_output=True, text=True, check=False)
+      self.assertEqual((result.returncode, os.listdir(run_dir)), (0, []), result.stderr)
+      if path == plugin:
+        self.assertIn('installed again', result.stderr)
+      else:
+        self.assertNotIn('installed again', result.stderr)
+      os.makedirs(os.path.dirname(script))
 
   def test_foreign_settings_are_left_alone(self):
     for argument in ('drm.edid_firmware=eDP-1:edid/other.bin', 'firmware_class.path=/usr/local/fw'):
