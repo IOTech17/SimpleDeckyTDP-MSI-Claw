@@ -4,12 +4,17 @@ The xe driver offers a power profile per GPU engine group: "base" or
 "power_saving", which prefers the GPU's efficient clock and ramps up slower.
 Only gt0 (graphics) is touched; gt1 is the media engine. sysfs resets at boot,
 so claw_features.apply_saved writes the saved choice again.
+
+LoadReader tells Autotune whether the GPU has power to spare.
 """
 import glob
+import os
+import time
 
 import decky_plugin
 
-POWER_PROFILE_GLOB = '/sys/class/drm/card[0-9]*/device/tile0/gt0/freq0/power_profile'
+GT_GLOB = '/sys/class/drm/card[0-9]*/device/tile0/gt0'
+POWER_PROFILE_GLOB = f'{GT_GLOB}/freq0/power_profile'
 BASE = 'base'
 POWER_SAVING = 'power_saving'
 
@@ -56,3 +61,34 @@ def set_efficiency_mode(enabled):
     decky_plugin.logger.error(f'{__name__} set_efficiency_mode({enabled}) {e}')
     return False
   return _read()[0] == value
+
+
+class LoadReader:
+  """How busy the GPU was since the last read, and whether the power limit
+  slowed it down."""
+
+  def __init__(self):
+    paths = sorted(glob.glob(GT_GLOB))
+    self._gt = paths[0] if paths else None
+    self._last = None  # (time, idle time), both in ms
+
+  def _text(self, name):
+    try:
+      with open(os.path.join(self._gt, name)) as file:
+        return file.read().strip()
+    except OSError:
+      return ''
+
+  def read(self):
+    """(busy in %, limited), each None when unknown."""
+    if not self._gt:
+      return None, None
+    now = time.monotonic() * 1000
+    idle = self._text('gtidle/idle_residency_ms')
+    before, self._last = self._last, (now, int(idle)) if idle.isdigit() else None
+    busy = None
+    if before and self._last and now > before[0] and self._last[1] >= before[1]:
+      busy = max(0.0, 100 * (1 - (self._last[1] - before[1]) / (now - before[0])))
+    reasons = self._text('freq0/throttle/reasons')
+    # Both power limits: which one acts depends on the burst limit.
+    return busy, ('pl1' in reasons or 'pl2' in reasons) if reasons else None

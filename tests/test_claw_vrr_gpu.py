@@ -236,5 +236,40 @@ class GpuTests(unittest.TestCase):
     self.assertTrue(claw_features.get_settings()['gpuEfficiency'])
 
 
+class LoadReaderTests(unittest.TestCase):
+  def setUp(self):
+    self.gt = tempfile.mkdtemp(prefix='sdtdp-gt-')
+    self.addCleanup(shutil.rmtree, self.gt, True)
+    for name in ('gtidle', 'freq0/throttle'):
+      os.makedirs(os.path.join(self.gt, name))
+    self.now = 100.0
+    for target, name, value in ((claw_gpu, 'GT_GLOB', self.gt), (claw_gpu.time, 'monotonic', lambda: self.now)):
+      patcher = mock.patch.object(target, name, value)
+      patcher.start()
+      self.addCleanup(patcher.stop)
+
+  def set(self, idle, reasons):
+    stubs.write(os.path.join(self.gt, 'gtidle/idle_residency_ms'), str(idle))
+    stubs.write(os.path.join(self.gt, 'freq0/throttle/reasons'), reasons)
+
+  def test_busy_share_and_limit(self):
+    reader = claw_gpu.LoadReader()
+    self.set(5000, 'none\n')
+    self.assertEqual(reader.read(), (None, False))
+    self.now += 1
+    self.set(5250, 'pl2\n')
+    busy, limited = reader.read()
+    self.assertAlmostEqual(busy, 75)
+    self.assertTrue(limited)
+    self.now += 1
+    self.set(10, 'thermal')  # the counter started again
+    self.assertEqual(reader.read(), (None, False))
+
+  def test_unknown_when_it_cannot_be_read(self):
+    self.assertEqual(claw_gpu.LoadReader().read(), (None, None))
+    with mock.patch.object(claw_gpu, 'GT_GLOB', '/nonexistent/gt0'):
+      self.assertEqual(claw_gpu.LoadReader().read(), (None, None))
+
+
 if __name__ == '__main__':
   unittest.main()

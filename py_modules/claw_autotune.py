@@ -15,6 +15,9 @@ thrown away, and a game that stays too uneven keeps the best TDP that passed.
 
 With a target frame rate, TargetTuner runs instead of that search: it moves the
 TDP up and down between the floor and the slider's value to stay at the target.
+A game capped at the target shows a shortage only once frames are late, so it
+also watches the GPU: in a recorded game it was fully busy and held back by the
+power limit 2 to 5 seconds before every drop.
 
 It never writes power limits itself. The plugin's normal TDP path asks
 effective_tdp() which value to apply, so polling, resume, the burst limit and
@@ -29,6 +32,7 @@ changes, which the plugin's own CPU settings already cover.
 import asyncio
 import time
 
+import claw_gpu
 import decky_plugin
 from claw_fps import CLEAN_UP_S, FpsReader
 from plugin_settings import get_saved_settings, set_setting
@@ -68,6 +72,13 @@ MAX_DOWN_W = 3           # per decision; going up has no limit
 FIRST_PROBE_S = 10       # at the target this long: try 1 W less ...
 MAX_PROBE_S = 120        # ... waiting twice as long after each failed try
 LOADING = 0.6            # below this share: a load or a cutscene, not a scene
+FAST_LOW = 0.95          # one second below this is enough to react
+CAPPED = 1.01            # above this share the game is not capped at the target
+WARN_BUSY = 97           # GPU at its limit: this busy (%) and slowed by the power limit
+WARN_S = 2               # ... for this long: 1 W more before the rate falls
+MAX_EXTRA_W = 2          # most power added that way
+SPARE_BUSY = 90          # less busy than this and not slowed: power is not the problem
+SPARE_S = 3
 PROBE_JUDGED_S = 15      # falling short this soon after a try: the try failed
 
 
@@ -135,7 +146,7 @@ class Tuner:
     self.finished = True
     self._hold()
 
-  def add(self, fps):
+  def add(self, fps, busy=None, limited=None):
     if self.settling > 0:
       self.settling -= 1
       return
@@ -217,7 +228,8 @@ class TargetTuner:
 
   A game capped at the target shows no surplus when it has power to spare, so
   at the target it tries 1 W less now and then, and takes it back if the rate
-  falls."""
+  falls. The GPU's load says when not to try, when to add power early, and when
+  more power would not help."""
 
   phase = TARGET
   learning = True   # never done: no bursts on top of the TDP it chose
@@ -241,33 +253,70 @@ class TargetTuner:
     self.loading = False
     self.probed_at = None
     self.probe_wait = FIRST_PROBE_S
+    self.extra = 0             # watts added early and not taken back yet
+    self.limited_s = 0         # seconds in a row with the GPU at its limit
+    self.spare_s = 0           # seconds in a row with power to spare
+    self.seen_limit = False    # the limit signal works on this system
     self._set_tdp(self.ceiling)
 
   def settle(self, samples=SETTLE_SAMPLES):
     self.window = []
     self.settling = samples
+    if samples > SETTLE_SAMPLES:  # after a resume
+      self.limited_s = self.spare_s = 0
 
   def _set_tdp(self, tdp):
     self.tdp = max(self.floor, min(self.ceiling, tdp))
     self.changed_at = self.clock()
     self.settle()
 
-  def add(self, fps):
+  def _watch_gpu(self, busy, limited):
+    known = busy is not None and limited is not None
+    at_limit = known and limited and busy >= WARN_BUSY
+    self.seen_limit = self.seen_limit or at_limit
+    self.limited_s = self.limited_s + 1 if at_limit else 0
+    self.spare_s = self.spare_s + 1 if known and not limited and busy < SPARE_BUSY else 0
+
+  def _probe_failed(self):
+    """Was 1 W less tried just now? Then wait longer before the next try."""
+    failed = self.probed_at is not None and self.clock() - self.probed_at <= PROBE_JUDGED_S
+    if failed:
+      self.probe_wait = min(MAX_PROBE_S, 2 * self.probe_wait)
+    self.probed_at = None
+    return failed
+
+  def add(self, fps, busy=None, limited=None):
+    self._watch_gpu(busy, limited)
     if self.settling > 0:
       self.settling -= 1
       return
+    share = fps / self.target
+    spare = self.seen_limit and self.spare_s > 0
+    if self.limited_s >= WARN_S and TARGET_LOW <= share <= CAPPED and not self.loading \
+        and self.extra < MAX_EXTRA_W and self.tdp < self.ceiling:
+      self.extra += 1
+      self.limited_s = 0
+      self._probe_failed()
+      decky_plugin.logger.info(f'{__name__} GPU at its limit, {self.tdp + 1} W')
+      return self._set_tdp(self.tdp + 1)
     self.window.append(fps)
-    if len(self.window) < TARGET_WINDOW:
+    if LOADING <= share < FAST_LOW and not self.loading and not spare:
+      self.window = [fps]
+    elif len(self.window) < TARGET_WINDOW:
       return
     self.fps = sum(self.window) / len(self.window)
     self.window = []
     now = self.clock()
     share = self.fps / self.target
     if share < TARGET_LOW:
-      if self.probed_at is not None and now - self.probed_at <= PROBE_JUDGED_S:
-        self.probe_wait = min(MAX_PROBE_S, 2 * self.probe_wait)
-      self.probed_at = None
       self.loading = self.loading or share < LOADING
+      probe_failed = self._probe_failed()
+      if spare and self.spare_s >= SPARE_S:
+        # A load, or the CPU: more power would not help. Only undo a try.
+        if probe_failed:
+          self._set_tdp(self.tdp + 1)
+        return
+      self.extra = 0
       if self.tdp < self.ceiling:
         needed = max(self.tdp + 1, self._needed(share))
         if needed > self.tdp + 1 and not self.loading:
@@ -287,10 +336,11 @@ class TargetTuner:
     elif share > TARGET_HIGH:
       self.probed_at = None
       self._set_tdp(min(self.tdp - 1, max(self.tdp - MAX_DOWN_W, self._needed(share))))
-    elif now - self.changed_at >= self.probe_wait:
+    elif now - self.changed_at >= self.probe_wait and self.limited_s == 0:
       if self.probed_at is not None:
         self.probe_wait = FIRST_PROBE_S  # the last try held
       self.probed_at = now
+      self.extra = max(0, self.extra - 1)
       self._set_tdp(self.tdp - 1)
 
   def _needed(self, share):
@@ -392,6 +442,7 @@ class Autotune:
     self.requested_tdp = None  # what the slider or profile asks for
     self.tuner = None
     self.reader = None
+    self.gpu = None
     self.task = None
     self._saved = None
     self._silent = 0           # samples without a frame rate
@@ -441,6 +492,7 @@ class Autotune:
       self._silent = 0
       self._report = _Report()
       self.reader = FpsReader()
+      self.gpu = claw_gpu.LoadReader()
       self.reader.start()
       self.task = asyncio.get_running_loop().create_task(self._loop())
       if apply:
@@ -545,7 +597,7 @@ class Autotune:
       decky_plugin.logger.info(f'{__name__} {self._report}')
       self._report = _Report()
     before = (tuner.tdp, tuner.learning)
-    tuner.add(fps)
+    tuner.add(fps, *self.gpu.read())
     if (tuner.tdp, tuner.learning) != before:
       if tuner.learning != before[1]:
         decky_plugin.logger.info(f'{__name__} {tuner.phase}: {tuner.good} W of {tuner.ceiling} W')

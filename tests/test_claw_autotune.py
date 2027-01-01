@@ -185,6 +185,52 @@ class TargetTunerTests(unittest.TestCase):
       self.assertLessEqual(max(used), 25)
 
 
+class GpuSignalTests(unittest.TestCase):
+  def tuner(self, tdp=16):
+    tuner = TargetTuner(8, 25, 60, Clock())
+    tuner._set_tdp(tdp)
+    return tuner
+
+  def feed(self, tuner, seconds, fps, busy, limited):
+    for _ in range(seconds):
+      tuner.clock.now += 1
+      tuner.add(fps, busy, limited)
+    return tuner.tdp
+
+  def test_adds_power_before_the_rate_falls(self):
+    tuner = self.tuner()
+    self.assertEqual(self.feed(tuner, 3, 60, 99, True), 17)
+    # At most MAX_EXTRA_W, however long the signal stays on.
+    self.assertEqual(self.feed(tuner, 300, 60, 99, True), 18)
+
+  def test_busy_or_limited_alone_is_no_warning(self):
+    self.assertEqual(self.feed(self.tuner(), 9, 60, 99, False), 16)
+    self.assertEqual(self.feed(self.tuner(), 9, 60, 70, True), 16)
+
+  def test_one_late_second_is_enough(self):
+    tuner = self.tuner()
+    self.feed(tuner, 2, 60, 80, False)
+    self.assertGreater(self.feed(tuner, 1, 50, 99, True), 16)
+
+  def test_no_power_when_power_is_not_the_problem(self):
+    tuner = self.tuner()
+    self.feed(tuner, 1, 60, 99, True)
+    self.assertEqual(self.feed(tuner, 60, 45, 60, False), 16)
+
+  def test_a_signal_never_seen_is_not_trusted(self):
+    self.assertEqual(self.feed(self.tuner(), 60, 45, 60, False), 25)
+
+  def test_a_failed_try_is_undone_even_then(self):
+    tuner = self.tuner()
+    self.feed(tuner, 1, 60, 99, True)
+    self.feed(tuner, 11, 60, 80, False)
+    self.assertEqual(tuner.tdp, 15)
+    self.assertEqual(self.feed(tuner, 5, 55, 80, False), 16)
+
+  def test_works_without_the_signal(self):
+    self.assertEqual(self.feed(self.tuner(), 60, 45, None, None), 25)
+
+
 class FakeReader:
   fps = 60
 
