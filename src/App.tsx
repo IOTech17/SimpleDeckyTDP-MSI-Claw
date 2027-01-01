@@ -1,4 +1,4 @@
-import { FC, memo } from "react";
+import { FC, memo, useState } from "react";
 import TdpRange from "./components/molecules/TdpRange";
 import { TdpSlider } from "./components/molecules/TdpSlider";
 import { PollTdp } from "./components/molecules/PollTdp";
@@ -15,6 +15,7 @@ import OtaUpdates from "./components/molecules/OtaUpdates";
 import ErrorBoundary from "./components/ErrorBoundary";
 import PowerControl from "./components/molecules/PowerControl";
 import ClawPanel from "./components/molecules/ClawPanel";
+import { ClawAutotuneState } from "./backend/claw";
 import { DeckySection } from "./components/atoms/DeckyFrontendLib";
 import { useIsDesktop } from "./hooks/desktopHooks";
 import { AdvancedOptionsEnum } from "./backend/utils";
@@ -26,6 +27,7 @@ const App: FC = memo(({}) => {
 
   const loading = useIsInitiallyLoading();
 
+  const [autotune, setAutotune] = useState<ClawAutotuneState | null>(null);
   const isDesktop = useIsDesktop();
   const tdpControlEnabled = useAdvancedOption(
     AdvancedOptionsEnum.ENABLE_TDP_CONTROL
@@ -43,11 +45,16 @@ const App: FC = memo(({}) => {
         <>
           <DeckySection>
             <TdpProfiles isDesktop={isDesktop} />
-            {tdpControlEnabled && <TdpSlider disabled={maxTdpAcProfileEnabled} />}
+            {tdpControlEnabled && (
+              <TdpSlider
+                disabled={maxTdpAcProfileEnabled}
+                autotune={autotune}
+              />
+            )}
             {gpuControlEnabled && <Gpu />}
           </DeckySection>
           <PowerControl />
-          {!isDesktop && <ClawPanel />}
+          {!isDesktop && <ClawPanel onAutotune={setAutotune} />}
           {tdpControlEnabled && (
             <>
               <TdpRange />

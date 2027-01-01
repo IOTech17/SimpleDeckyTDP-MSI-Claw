@@ -20,11 +20,12 @@ class EppOptions(Enum):
 # MSI Claw 8 EX AI+ (CG3EM) EPP guidance.
 #
 # The Arc B390 (Xe3) shares one 8-35 W package budget with the 14 Panther Lake
-# cores. For a handheld the useful default is balance_power, not balance_perf:
-# it lets the iGPU keep its share at low TDPs (8-15 W) where the Xe3 cores are
-# the bottleneck. performance is only worth it for CPU-bound titles at 25 W+.
+# cores. Measured in one game at 60 fps (Severed Steel, 25 W, battery):
+# - balance_power (192) and 208, 224 and 240 draw the same power;
+# - power (255) saves several watts, but holds the P-cores near 1 GHz, so scenes
+#   that need the CPU miss 60 fps (78-87 % of the time instead of 96 %).
 # This is the default EPP when a profile has none saved; the user can still pick any option the
-# kernel exposes. On battery, powersave + power EPP gives the longest runtime.
+# kernel exposes.
 MSI_CLAW_RECOMMENDED_EPP = {
   'intel_pstate': EppOptions.BALANCE_POWER.value,
   'intel_cpufreq': None,  # intel_cpufreq has no EPP attribute

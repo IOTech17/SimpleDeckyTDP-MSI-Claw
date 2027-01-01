@@ -34,7 +34,32 @@ export type ClawState =
       fan: { modes: string[]; mode: string; rpm: (number | null)[] };
       rgb: ClawRgbState | null;
       conflicts: ClawConflict[];
+      gpuEfficiency: { supported: boolean; enabled: boolean };
+      autotune: ClawAutotuneState;
     };
+
+export type ClawAutotuneState = {
+  available: boolean;
+  enabled: boolean;
+  running: boolean;
+  gameId: string;
+  target: number | null; // of the running game
+  targetRange: [number, number];
+  phase?: "compare" | "hold" | "target";
+  tdp?: number;
+  ceiling?: number;
+  fps?: number | null;
+};
+
+export type ClawVrrState = {
+  supported: boolean;
+  reason: string | null;
+  range: [number, number] | null;
+  active: boolean; // since the last boot
+  enabled: boolean; // at the next boot
+  busy: boolean;
+  error: string | null;
+};
 
 export const getClawState = callable<[], ClawState>("get_claw_state");
 
@@ -56,6 +81,36 @@ export const setClawRgb = callable<
   [state: Partial<ClawRgbState>],
   ClawRgbState | null
 >("set_claw_rgb");
+
+export const clawUiStarted = callable<[], void>("claw_ui_started");
+
+export const setClawGpuEfficiency = callable<[enabled: boolean], boolean>(
+  "set_claw_gpu_efficiency",
+);
+
+export const setClawGame = callable<
+  [gameId: string, displayName: string],
+  void
+>("set_claw_game");
+
+export const setClawAutotune = callable<[enabled: boolean], boolean>(
+  "set_claw_autotune",
+);
+
+export const setClawAutotuneTarget = callable<
+  [gameId: string, fps: number | null],
+  boolean
+>("set_claw_autotune_target");
+
+export const clawAutotuneMeasureAgain = callable<[], void>(
+  "claw_autotune_measure_again",
+);
+
+export const getClawVrrState = callable<[], ClawVrrState | null>(
+  "get_claw_vrr_state",
+);
+
+export const setClawVrr = callable<[enabled: boolean], boolean>("set_claw_vrr");
 
 // Hue (0-359) <-> RGB at full saturation, scaled to the LED's max intensity.
 export const hueToColor = (

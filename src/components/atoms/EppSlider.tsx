@@ -12,7 +12,7 @@ import {
 } from "../../utils/constants";
 import { capitalize } from "lodash";
 import { FC } from "react";
-import { DeckySlider, NotchLabel } from "./DeckyFrontendLib";
+import { DeckyField, DeckySlider, NotchLabel } from "./DeckyFrontendLib";
 import { useAdvancedOption } from "../../hooks/useAdvanced";
 import { AdvancedOptionsEnum } from "../../backend/utils";
 import t from '../../i18n/i18n';
@@ -88,12 +88,16 @@ const EppSlider: FC<{ powerControlInfo: PowerControlInfo }> = ({
     (scalingDriver === ScalingDrivers.PSTATE_EPP ||
       scalingDriver == ScalingDrivers.INTEL_PSTATE)
   ) {
-    // return (
-    //   <Field disabled>
-    //     EPP cannot be changed while Governor is set to Performance
-    //   </Field>
-    // );
-    return null;
+    return (
+      <DeckyField
+        disabled
+        bottomSeparator="none"
+        description={t(
+          "CPU_EPP_UNUSED",
+          "Energy Performance Preference has no effect while the governor is Performance.",
+        )}
+      />
+    );
   }
 
   let label = t('CPU_EPP_LABEL', 'CPU Energy Performance Preference');
@@ -114,6 +118,14 @@ const EppSlider: FC<{ powerControlInfo: PowerControlInfo }> = ({
       notchTicksVisible
       showValue={false}
       bottomSeparator={"none"}
+      description={
+        epp === EppOptions.POWER_SAVE
+          ? t(
+              "CPU_EPP_POWER_DESC",
+              "Uses the least power, but can slow down games that need the CPU.",
+            )
+          : undefined
+      }
       onChange={handleSliderChange}
     />
   );

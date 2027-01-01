@@ -8,8 +8,10 @@ import os
 import time
 
 import advanced_options
+import claw_gpu
 import decky_plugin
 import device_utils
+from claw_autotune import autotune
 from devices import msi_rgb, msi_wmi
 from plugin_settings import get_saved_settings, set_setting
 
@@ -18,6 +20,7 @@ SETTINGS_KEY = 'msiClaw'
 DEFAULT_FIRMWARE_PROFILE = 'balanced'
 # Lighting brightness used when it is turned on while reading 0.
 DEFAULT_RGB_BRIGHTNESS = 50
+RGB_FIELDS = ('enabled', 'effect', 'speed', 'color', 'brightness')
 
 FAN_AUTO = 'auto'
 FAN_QUIET = 'quiet'
@@ -63,7 +66,11 @@ def update_settings(**changes):
 # ---------------------------------------------------------------------------
 def burst_limit_for(tdp):
   """PL2 (watts) to use for a given PL1: the custom burst limit if enabled,
-  otherwise the TDP itself (upstream behaviour). Never below the TDP."""
+  otherwise the TDP itself (upstream behaviour). Never below the TDP.
+  No bursts while Autotune compares TDPs or follows a target frame rate: they
+  would hide what a TDP sustains."""
+  if autotune.learning():
+    return tdp
   settings = get_settings()
   burst = settings.get('burstLimit')
   if settings.get('burstEnabled') and isinstance(burst, int):
@@ -104,6 +111,10 @@ def on_tdp_control_changed(enabled):
   if enabled:
     ensure_custom_profile()
   elif msi_wmi.get_platform_profile() == msi_wmi.CUSTOM_PROFILE:
+    # The MSI mode sets its own limit in one RAPL domain only; the last TDP left
+    # in the other one would still cap it.
+    import cpu_utils
+    cpu_utils.release_msi_power_limits()
     msi_wmi.set_platform_profile(get_settings().get('platformProfile') or DEFAULT_FIRMWARE_PROFILE)
 
 
@@ -239,7 +250,18 @@ def set_platform_profile(profile):
 
 
 # ---------------------------------------------------------------------------
-# Lighting (never applied at startup/resume: the controller keeps it in flash)
+# GPU efficiency mode
+# ---------------------------------------------------------------------------
+def set_gpu_efficiency(enabled):
+  if not claw_gpu.set_efficiency_mode(enabled):
+    return False
+  update_settings(gpuEfficiency=bool(enabled))
+  return True
+
+
+# ---------------------------------------------------------------------------
+# Lighting. Steam applies its own setting for the same LEDs each time it starts,
+# so restore_rgb puts the choice made here back afterwards.
 # ---------------------------------------------------------------------------
 def set_rgb(state):
   if not isinstance(state, dict):
@@ -255,7 +277,27 @@ def set_rgb(state):
   result = msi_rgb.set_state(state)
   if result and result['brightness'] and result['brightness'] != get_settings().get('rgbBrightness'):
     update_settings(rgbBrightness=result['brightness'])
+  if result and all(result[name] == value for name, value in state.items() if name in RGB_FIELDS):
+    chosen = {name: result[name] for name in RGB_FIELDS}
+    if chosen != get_settings().get('rgb'):
+      update_settings(rgb=chosen)
   return result
+
+
+def restore_rgb():
+  """Put the lighting chosen in the plugin back if something changed it. Writes
+  only a difference: each write also goes to the controller's flash."""
+  chosen = get_settings().get('rgb')
+  current = msi_rgb.get_state()
+  if not isinstance(chosen, dict) or not current:
+    return False
+  compared = RGB_FIELDS if chosen.get('enabled') else ('enabled',)
+  if all(current[name] == chosen.get(name) for name in compared):
+    return False
+  current = msi_rgb.set_state({name: chosen[name] for name in compared if name in chosen})
+  restored = bool(current) and all(current[name] == chosen.get(name) for name in compared)
+  decky_plugin.logger.info(f'{__name__} joystick lighting put back: {restored}')
+  return restored
 
 
 # ---------------------------------------------------------------------------
@@ -278,6 +320,8 @@ def apply_saved():
       # No custom mode saved (e.g. after "Reset plugin settings") but the EC
       # still runs a custom curve: hand the fans back to the firmware.
       msi_wmi.set_fan_auto()
+    if settings.get('gpuEfficiency'):
+      claw_gpu.set_efficiency_mode(True)
   except Exception as e:
     decky_plugin.logger.error(f'{__name__} apply_saved {e}')
 
@@ -372,5 +416,10 @@ def get_state():
       'rpm': msi_wmi.fan_speeds_rpm(),
     },
     'rgb': msi_rgb.get_state(),
+    'gpuEfficiency': {
+      'supported': claw_gpu.supports_efficiency_mode(),
+      'enabled': claw_gpu.efficiency_mode_enabled(),
+    },
+    'autotune': {'available': bool(plugin_controls_tdp()), **autotune.get_state()},
     'conflicts': get_conflicts(),
   }

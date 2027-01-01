@@ -132,7 +132,7 @@ def set_amd_gpu_frequency(current_game_id):
 
 def set_gpu_frequency_range(new_min: int, new_max: int):
   if not advanced_options.gpu_control_enabled():
-    decky_plugin.logger.info('gpu controls disabled, exiting set_gpu_frequency_range')
+    # not logged: polling comes through here every few seconds
     return
 
   if device_utils.is_intel():

@@ -1,10 +1,11 @@
 // "MSI Claw" panel: burst limit, performance mode, fans, joystick lighting and
 // warnings about other tools fighting the plugin. Self-contained (local state,
 // direct backend calls) so upstream merges never touch it.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { debounce } from "lodash";
 import {
+  ClawAutotuneState,
   ClawRgbState,
   ClawState,
   colorToHue,
@@ -12,6 +13,7 @@ import {
   hueToColor,
   setClawBurst,
   setClawFanMode,
+  setClawGpuEfficiency,
   setClawPlatformProfile,
   setClawRgb,
 } from "../../backend/claw";
@@ -25,6 +27,8 @@ import {
   NotchLabel,
 } from "../atoms/DeckyFrontendLib";
 import ErrorBoundary from "../ErrorBoundary";
+import ClawAutotune from "./ClawAutotune";
+import ClawVrr from "./ClawVrr";
 import t from "../../i18n/i18n";
 
 const REFRESH_MS = 5000;
@@ -85,7 +89,9 @@ const fanLabel = (mode: string) =>
     performance: label("CLAW_FAN_PERFORMANCE", "Cool"),
   })[mode] || mode;
 
-const ClawPanel = () => {
+const ClawPanel: FC<{
+  onAutotune: (autotune: ClawAutotuneState | null) => void;
+}> = ({ onAutotune }) => {
   const [state, setState] = useState<ClawState | null>(null);
   const [rgb, setRgb] = useState<ClawRgbState | null>(null);
   const [burstLimit, setBurstLimit] = useState<number | null>(null);
@@ -99,14 +105,18 @@ const ClawPanel = () => {
     try {
       const next = await getClawState();
       setState(next);
+      onAutotune(
+        next.supported && next.autotune.available ? next.autotune : null,
+      );
       if (next.supported) {
         setRgb(next.rgb);
         setBurstLimit(next.burst.limit);
       }
     } catch {
       setState({ supported: false });
+      onAutotune(null);
     }
-  }, []);
+  }, [onAutotune]);
 
   useEffect(() => {
     refresh();
@@ -181,7 +191,8 @@ const ClawPanel = () => {
     return null;
   }
 
-  const { burst, platformProfile, fan, conflicts } = state;
+  const { burst, platformProfile, fan, conflicts, autotune, gpuEfficiency } =
+    state;
   const profiles = [FIRMWARE_PROFILE, ...platformProfile.choices];
   const profileIndex = Math.max(
     0,
@@ -204,6 +215,8 @@ const ClawPanel = () => {
             </DeckyRow>
           );
         })}
+
+        {autotune.available && <ClawAutotune state={autotune} track={track} />}
 
         {burst.supported && burst.range && (
           <>
@@ -309,6 +322,24 @@ const ClawPanel = () => {
             />
           </DeckyRow>
         )}
+
+        {gpuEfficiency.supported && (
+          <DeckyRow>
+            <DeckyToggle
+              label={label("CLAW_GPU_EFFICIENCY", "GPU efficiency mode")}
+              description={label(
+                "CLAW_GPU_EFFICIENCY_DESC",
+                "The GPU prefers its most efficient clock. No saving was measured in the one game tested; may stutter at scene changes.",
+              )}
+              checked={gpuEfficiency.enabled}
+              onChange={(enabled: boolean) =>
+                track(() => setClawGpuEfficiency(enabled))
+              }
+            />
+          </DeckyRow>
+        )}
+
+        <ClawVrr />
 
         {rgb && (
           <>

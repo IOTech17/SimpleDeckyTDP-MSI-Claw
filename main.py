@@ -19,10 +19,25 @@ from devices import lenovo
 from devices import msi_claw
 import charge_limit
 import claw_features
+import claw_gpu
+import claw_vrr
+from claw_autotune import autotune
 import i18n
 
 # Delay before re-applying fan/profile settings after resume (EC resets late).
 CLAW_RESUME_DELAY_S = 4
+# When to check the lighting after Steam started or the Claw woke up. Steam sets
+# it about a second after its own start.
+CLAW_RGB_CHECKS_S = (5, 20)
+
+def check_claw_rgb():
+  def check():
+    try:
+      claw_features.restore_rgb()
+    except Exception as e:
+      decky_plugin.logger.error(f'main#check_claw_rgb {e}')
+  for delay in CLAW_RGB_CHECKS_S:
+    asyncio.get_running_loop().call_later(delay, check)
 
 class Plugin:
 
@@ -187,7 +202,9 @@ class Plugin:
     # re-applied by the frontend's resume handler.
     if claw_features.is_supported():
       claw_features.forget_applied_tdp()
+      autotune.resumed()
       asyncio.get_running_loop().call_later(CLAW_RESUME_DELAY_S, claw_features.apply_saved)
+      check_claw_rgb()
     decky_plugin.logger.info(f'main#on_resume complete')
 
   async def persist_cpu_boost(self, cpuBoost, gameId, smartBoost = False):
@@ -313,7 +330,7 @@ class Plugin:
         changes['burstLimit'] = limit  # kept when disabled, so re-enabling restores it
       claw_features.update_settings(**changes)
       if isinstance(tdp, (int, float)):
-        cpu_utils.set_tdp(int(tdp))
+        cpu_utils.set_tdp(autotune.effective_tdp(int(tdp)))
       return True
     except Exception as e:
       decky_plugin.logger.error(f'main#set_claw_burst {e}')
@@ -340,6 +357,64 @@ class Plugin:
       decky_plugin.logger.error(f'main#set_claw_rgb {e}')
       return None
 
+  async def claw_ui_started(self):
+    """Steam's interface (re)started and loaded the plugin."""
+    if claw_features.is_supported():
+      check_claw_rgb()
+
+  async def set_claw_gpu_efficiency(self, enabled: bool):
+    try:
+      return claw_features.set_gpu_efficiency(enabled)
+    except Exception as e:
+      decky_plugin.logger.error(f'main#set_claw_gpu_efficiency {e}')
+      return False
+
+  async def set_claw_game(self, gameId, displayName = None):
+    try:
+      if claw_features.is_supported():
+        autotune.set_game(gameId, displayName)
+    except Exception as e:
+      decky_plugin.logger.error(f'main#set_claw_game {e}')
+
+  async def set_claw_autotune(self, enabled: bool):
+    try:
+      autotune.set_enabled(enabled)
+      return True
+    except Exception as e:
+      decky_plugin.logger.error(f'main#set_claw_autotune {e}')
+      return False
+
+  async def set_claw_autotune_target(self, gameId: str, fps: int | None):
+    try:
+      return autotune.set_target(gameId, fps)
+    except Exception as e:
+      decky_plugin.logger.error(f'main#set_claw_autotune_target {e}')
+      return False
+
+  async def claw_autotune_measure_again(self):
+    try:
+      autotune.measure_again()
+    except Exception as e:
+      decky_plugin.logger.error(f'main#claw_autotune_measure_again {e}')
+
+  # rpm-ostree takes seconds to answer and minutes to rebuild: keep both off
+  # the event loop.
+  async def get_claw_vrr_state(self):
+    try:
+      if claw_features.is_supported():
+        return await asyncio.to_thread(claw_vrr.get_state)
+    except Exception as e:
+      decky_plugin.logger.error(f'main#get_claw_vrr_state {e}')
+    return None
+
+  async def set_claw_vrr(self, enabled: bool):
+    try:
+      if claw_features.is_supported():
+        return await asyncio.to_thread(claw_vrr.set_enabled, enabled)
+    except Exception as e:
+      decky_plugin.logger.error(f'main#set_claw_vrr {e}')
+    return False
+
   # Asyncio-compatible long-running code, executed in a task when the plugin is loaded
   async def _main(self):
     decky_plugin.logger.info("SimpleDeckyTDP-MSI-Claw Starting")
@@ -359,16 +434,18 @@ class Plugin:
   # Function called first during the unload process, utilize this to handle your plugin being removed
   async def _unload(self):
     decky_plugin.logger.info("SimpleDeckyTDP Unloading")
-    pass
+    # Back to the slider's TDP, and stop the frame log.
+    await autotune.shutdown()
 
   async def _uninstall(self):
     decky_plugin.logger.info("SimpleDeckyTDP Uninstalling")
     if device_utils.is_msi_claw_8_ex_ai():
+      await asyncio.to_thread(claw_vrr.remove_if_ours)
       # Hand the fans back to the firmware; nothing would re-apply a custom
       # curve once the plugin is gone.
       from devices import msi_wmi
       msi_wmi.set_fan_auto()
-    pass
+      claw_gpu.set_efficiency_mode(False)
 
   # Migrations that should be performed before entering `_main()`.
   async def _migration(self):

@@ -190,6 +190,24 @@ class PlatformProfileTest(FakeClaw):
     self.assertEqual(self.read(self.profile_dir, 'profile'), 'custom')
     claw_features.on_tdp_control_changed(False)
     self.assertEqual(self.read(self.profile_dir, 'profile'), 'performance')
+    # The last TDP must not stay in force under the MSI mode.
+    for path in (cpu_utils.MSI_MMIO_PL1_PATH, cpu_utils.MSI_MSR_PL1_PATH, cpu_utils.MSI_MSR_PL2_PATH):
+      self.assertEqual(cpu_utils.read_sysfs_int(path), cpu_utils.claw_tdp_range()[1] * 1_000_000)
+
+  def test_smt_is_never_written(self):
+    path = os.path.join(self.tmp, 'smt')
+    stubs.write(path, 'on')
+    with mock.patch.object(cpu_utils, 'SMT_PATH', path):
+      self.assertFalse(cpu_utils.supports_smt())
+      cpu_utils.set_smt(False)
+    self.assertEqual(self.read(path), 'on')
+
+  def test_options_without_effect_are_hidden(self):
+    import advanced_options
+    with mock.patch.object(advanced_options, 't', lambda key, text: text):
+      names = {option['statePath'] for option in advanced_options.get_default_options()}
+    self.assertIn('forceDisableTdpOnResume', names)
+    self.assertFalse(names & {'maxTdpOnResume', 'forceDisableSuspendActions'})
 
   def test_reenabling_tdp_control_takes_custom_without_false_conflict(self):
     cpu_utils.set_msi_power_limits(15)
@@ -386,6 +404,35 @@ class RgbTest(FakeClaw):
   def test_explicit_zero_brightness_is_respected(self):
     state = claw_features.set_rgb({'enabled': True, 'brightness': 0})
     self.assertEqual(state['brightness'], 0)
+
+  def test_choice_is_put_back_after_steam_changed_it(self):
+    claw_features.set_rgb({'enabled': True, 'effect': 'rainbow', 'color': [100, 0, 0], 'brightness': 40})
+    self.assertFalse(claw_features.restore_rgb())  # nothing changed: no write
+    for name, value in (('enabled', 'false'), ('effect', 'monocolor'), ('multi_intensity', '0 0 100'),
+                        ('brightness', 0)):
+      stubs.write(os.path.join(self.led, name), value)
+    self.assertTrue(claw_features.restore_rgb())
+    state = msi_rgb.get_state()
+    self.assertEqual((state['enabled'], state['effect'], state['color'], state['brightness']),
+                     (True, 'rainbow', [100, 0, 0], 40))
+
+  def test_lighting_turned_off_stays_off(self):
+    claw_features.set_rgb({'enabled': False})
+    stubs.write(os.path.join(self.led, 'effect'), 'rainbow')
+    self.assertFalse(claw_features.restore_rgb())
+    stubs.write(os.path.join(self.led, 'enabled'), 'true')
+    written, patcher = self._record_writes()
+    with patcher:
+      self.assertTrue(claw_features.restore_rgb())
+    self.assertEqual(written, [('enabled', '0')])
+
+  def test_steams_lighting_is_left_alone_without_a_choice(self):
+    written, patcher = self._record_writes()
+    with patcher:
+      self.assertFalse(claw_features.restore_rgb())
+      self.assertIsNone(claw_features.set_rgb({'effect': 'disco'}))  # refused: not remembered
+      self.assertFalse(claw_features.restore_rgb())
+    self.assertEqual(written, [])
 
   def test_not_touched_at_startup(self):
     with mock.patch.object(msi_rgb, '_write') as write:

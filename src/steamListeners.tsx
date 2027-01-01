@@ -63,6 +63,8 @@ export const currentGameInfoListener = () => {
       if (
         advanced[AdvancedOptionsEnum.AC_POWER_PROFILES] &&
         advanced[AdvancedOptionsEnum.MAX_TDP_ON_AC_POWER] &&
+        // without per-game profiles this would overwrite the default TDP
+        settings.enableTdpProfiles &&
         isAcPower
       ) {
         // set max TDP on AC TDP Profile

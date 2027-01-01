@@ -4,7 +4,7 @@
 
 SimpleDeckyTDP-MSI-Claw is a Decky Loader plugin for the **MSI Claw 8 EX AI+** (model CG3EM: Intel Panther Lake "Arc G3 Extreme", 2 P + 8 E + 4 LP E-cores, Arc B390 iGPU, 80 Wh battery). It is [aarron-lee/SimpleDeckyTDP](https://github.com/aarron-lee/SimpleDeckyTDP) **v1.0.8** with the MSI Claw port from [Elloes/msi-claw-8-ex-ai-steamos-setup](https://github.com/Elloes/msi-claw-8-ex-ai-steamos-setup) merged on top. It keeps upstream's BSD 3-Clause license and is not affiliated with upstream or MSI.
 
-Current version: **1.0.8+claw8ex.4**. The git history is upstream's history, so later upstream releases can be merged directly.
+Current version: **1.0.8+claw8ex.5**. The git history is upstream's history, so later upstream releases can be merged directly.
 
 ## What the port changes
 
@@ -14,10 +14,13 @@ Only the MSI Claw 8 EX AI+ is affected. On every other device the plugin behaves
 |---|---|---|
 | TDP slider | 3 W to firmware max (capped at 40 W) | **8-35 W**, read from MSI's firmware (`ppt_pl1_spl`) when the `msi-wmi-platform` driver is loaded; the backend clamps every write |
 | Power limits | RAPL, one domain (MMIO, or MSR if MMIO is missing) | MSI **custom** shift mode + firmware PPT limits + **both** RAPL domains, ordered so PL1 never exceeds PL2 (see below) |
-| Burst limit | - | Optional **PL2** above the TDP (9-45 W) for short loads; off means PL2 = TDP |
-| CPU boost | on/off toggle | **Off / Smart / Full**. Smart caps P / E / LP E-cores at 72 / 70 / 58 % of each class's max clock (3.4 / 2.5 / 1.8 GHz on the CG3EM) so E-cores do not eat the iGPU's power budget |
+| Burst limit | - | Optional **PL2** above the TDP (9-45 W) for short loads; off means PL2 = TDP. Measured in one power-limited scene at 10 W + 2 W: a boost for about 14 s, then a drop below the normal rate, no gain on average |
+| CPU boost | on/off toggle | **Off / Smart / Full**. Smart caps P / E / LP E-cores at 72 / 70 / 58 % of each class's max clock (3.4 / 2.5 / 1.8 GHz on the CG3EM) so the CPU leaves more of the power budget to the iGPU |
 | Fans | - | **Auto / Quiet / Cool**. Presets derived from MSI's own curve: Quiet lowers the cool end and lets the fans stop when cool (as MSI's mode does) but keeps MSI's values for the two hottest points; Cool raises every point |
 | Performance mode | - | MSI's Eco / Balanced / Comfort / Sport modes, offered only when "Enable TDP Controls" is off (the plugin needs "custom" for its own TDP) |
+| Autotune | - | Optional. Finds the lowest TDP that keeps nearly the same frame rate in each game, with the TDP slider as the maximum (see below) |
+| GPU efficiency mode | - | Optional. The Intel driver's `power_saving` profile: prefers the GPU's efficient clock. No saving was measured in the one game tested |
+| VRR range | - | Optional, experimental **30-120 Hz** instead of the 48-120 Hz the screen announces (Bazzite; needs a restart) |
 | Joystick lighting | - | On/off, effect, colour, speed, brightness (hid-msi driver) |
 | Conflict warnings | - | The panel warns when another tool (Handheld Daemon, upstream SimpleDeckyTDP, Steam's TDP limit, ...) overrides the TDP, fans or mode |
 | Default EPP | upstream default | `balance_power` |
@@ -29,11 +32,15 @@ The Claw controls (burst, fans, mode, lighting) are in the **MSI Claw** section 
 Notes:
 
 - **Why "custom" mode.** Measured on a retail unit under an all-core load: in MSI's own modes the embedded controller holds the power limit at the mode's value (25 W in Balanced), whatever is written to the firmware limits. In custom mode it lifts its ceiling, and the plugin's limits are enforced exactly (15.0 W and 30.0 W measured at 15 W and 30 W).
+- **Autotune** compares a lower TDP with the slider's TDP back to back, about 10 seconds each, and keeps the lowest one that stays within 5 % (or 2 fps). Comparisons where the scene changed in between are thrown away. It then holds that TDP, checks it again every few minutes, sooner when the frame rate drops, and searches again after 15 to 30 minutes. A game that already uses all of its TDP keeps the slider's value. Results are saved per game and per TDP, except for launchers such as Heroic: Steam sees every game started from their window as the launcher. The frame rate comes from Steam's performance overlay (`mangoapp`), so it works in Game Mode only; the overlay can stay hidden. While a game runs it writes a temporary log, `~/mangoapp_*.csv`, and deletes it afterwards. With frame generation the rate includes generated frames. It changes the TDP only, never the CPU or GPU settings.
+- **Autotune's target frame rate** is an optional setting per game (30 to 120 fps, shown while the game runs). Autotune then raises the TDP when the rate falls below the target, or 1 W early when the GPU is at its limit, and lowers it when there is power to spare, always between the minimum and the slider's TDP. If the target is out of reach it stays at the slider's TDP and says so. It does not add power for a single stuck frame (a load), nor while the chip leaves part of its TDP unused: then the CPU holds the game back. It does not cap the frame rate: set a cap in Steam or in the game too, not lower than the target. Generated frames count, so 60 real frames with 2x frame generation are 120. The custom burst limit is ignored while a target is set. Games started from a launcher's own window share one target.
+- **VRR from 30 Hz** is experimental: it has not been tried on a real Claw yet. It installs a corrected screen description (EDID) in `/etc/firmware/edid` and sets two kernel arguments with `rpm-ostree`. It only does so for the exact factory EDID of the Claw's PN8007QB1-2 panel. 30 Hz is below the range MSI announces: if the screen flickers, turn it off and restart. If the screen stays black, pick the previous entry in the boot menu, which starts without it. Uninstalling the plugin also removes it: this starts two minutes later and takes a few minutes in the background, so wait about ten minutes before you restart.
 - Smart boost appears only on an Intel CPU with exactly three core classes and needs CPU boost support. CPU controls appear with "Enable Manual CPU Controls" in Advanced Options.
-- Use the `powersave` governor with Smart. Under `performance` the caps act as fixed clocks.
+- Use the `powersave` governor with Smart. Under `performance` the caps act as fixed clocks and the Energy Performance Preference (EPP) has no effect. Measured in one game (Severed Steel, 60 fps, battery): `performance` held 60 fps slightly better (99 % of the time, 96 % with `powersave` + `balance_power`) for about 0.5 W more.
+- EPP `power` saved about 3.6 W of 22.7 W for the whole device while standing still in that game, but slowed it down in action (60 fps only 78-87 % of the time). Keep it for light games.
 - If the firmware locks the MSR power limit, the plugin logs a single warning: TDP values above the locked limit then have no effect.
 - Fan presets are derived from the firmware curve captured the first time (checked against the known MS-1T91 curve, so a leftover custom curve is never taken as MSI's). Uninstalling the plugin or choosing Auto returns the fans to the firmware.
-- Lighting changes are saved to the controller's flash by the driver, so the plugin writes only what you change and waits until you stop moving a slider. Turning the lighting on also sends its colour, effect, speed and brightness, because after a reboot or sleep the driver's report can differ from what the controller shows. It never changes the lighting on its own.
+- Lighting changes are saved to the controller's flash by the driver, so the plugin writes only what you change and waits until you stop moving a slider. Turning the lighting on also sends its colour, effect, speed and brightness, because after a reboot or sleep the driver's report can differ from what the controller shows. Steam has its own setting for these lights and applies it at every start; the plugin then puts the choice made in its panel back after 5 to 20 seconds. Until you change the lighting in the plugin, it leaves Steam's setting alone.
 - After some sleeps started from Steam, the Claw can draw about 1 W more than normal (idle and load) until the next reboot, with sound or UI lag; the power limits then appear about 9 % high. Registers and limits are unchanged, so this is a platform resume issue, not the plugin. A reboot clears it.
 - On first start, settings from an installed upstream SimpleDeckyTDP are imported once (never again, including after "Reset plugin settings").
 
@@ -55,7 +62,7 @@ curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/
 A specific version:
 
 ```bash
-curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.4 bash
+curl -L https://raw.githubusercontent.com/IOTech17/SimpleDeckyTDP-MSI-Claw/main/install.sh | VERSION=v1.0.8+claw8ex.5 bash
 ```
 
 The script downloads the release zip, checks it, installs it to `~/homebrew/plugins/SimpleDeckyTDP-MSI-Claw` and restarts Decky. The plugin appears in Decky as **SimpleDeckyTDP-MSI-Claw**. Updates can also be installed from the plugin's System Info section, which follows this repository's releases.
@@ -71,6 +78,10 @@ journalctl -u plugin_loader -b | grep "msi_claw_8_ex_ai="
 If the log says `msi_claw_8_ex_ai=False` on a Claw 8 EX AI+, please open an issue with the `product_name` output.
 
 ### Uninstall
+
+Uninstall it in Decky: open Decky's settings, then **Plugins**, then the menu next to the plugin. This also hands the fans back to the firmware and removes the VRR change.
+
+Deleting the folder by hand skips both. If you must, first set the fans to **Auto** and turn **VRR from 30 Hz** off in the panel, then:
 
 ```bash
 sudo rm -rf ~/homebrew/plugins/SimpleDeckyTDP-MSI-Claw
@@ -120,13 +131,17 @@ git fetch upstream --tags
 git merge v1.0.9   # resolve conflicts, then run the checks above
 ```
 
+## Credits
+
+Autotune and the VRR fix are adapted from [ClawDeck](https://github.com/IHulkSmashI/ClawDeck), from its last MIT-licensed version. The EDID data comes from [Zendo-GIT's Intel VRR Range Fix](https://github.com/Zendo-GIT/Intel-Handheld-and-ARC-GPU-laboratory) (MIT). License texts: [py_modules/THIRD_PARTY_NOTICES.md](py_modules/THIRD_PARTY_NOTICES.md).
+
 ## About the Elloes "fix pack"
 
 The Elloes repository also ships `fixpack/msi-claw-apply-fixes.sh`, a system-level script (firmware pin, systemd units, gamescope config). It is **not** included here. A review found that, among other things, its systemd units point at `/root/...` and never run, `--revert` does not remove what it installed, its plugin-install step cannot succeed, and its display-firmware pin cannot take effect on Bazzite. Details are in [docs/fixpack-review.md](docs/fixpack-review.md). The plugin does not need it.
 
 ---
 
-The rest of this file is upstream's README.
+The rest of this file is upstream's README. Its install, update and uninstall commands are for the upstream plugin: do not use them for this one.
 
 # SimpleDeckyTDP
 
