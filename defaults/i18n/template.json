@@ -137,7 +137,7 @@
   "CLAW_AUTOTUNE_AGAIN": "Measure again",
   "CLAW_GPU_EFFICIENCY": "GPU efficiency mode",
   "CLAW_GPU_EFFICIENCY_DESC": "The GPU prefers its most efficient clock. No saving was measured in the one game tested; may stutter at scene changes.",
-  "CLAW_VRR": "VRR from 30 Hz",
+  "CLAW_VRR": "VRR from 30 Hz (experimental)",
   "CLAW_VRR_DESC": "Smoother below 48 fps. Changes a system setting and needs a restart. Turn it off if the screen flickers.",
   "CLAW_VRR_BUSY": "Working. This can take a few minutes.",
   "CLAW_VRR_RESTART": "Restart the Claw to apply this.",

@@ -56,7 +56,7 @@ const ClawVrr = () => {
   return (
     <DeckyRow>
       <DeckyToggle
-        label={t("CLAW_VRR", "VRR from 30 Hz")}
+        label={t("CLAW_VRR", "VRR from 30 Hz (experimental)")}
         description={description(state)}
         checked={state.enabled}
         disabled={busy}
