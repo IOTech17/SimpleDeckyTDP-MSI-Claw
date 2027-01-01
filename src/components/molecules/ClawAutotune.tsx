@@ -63,9 +63,9 @@ const TargetFps: FC<{ state: ClawAutotuneState; track: Track }> = ({
   const queued = useRef(false);
   const send = useMemo(
     () =>
-      debounce((fps: number | null) => {
+      debounce((gameId: string, fps: number | null) => {
         queued.current = false;
-        track(() => setClawAutotuneTarget(fps));
+        track(() => setClawAutotuneTarget(gameId, fps));
       }, TARGET_DEBOUNCE_MS),
     [track],
   );
@@ -77,7 +77,7 @@ const TargetFps: FC<{ state: ClawAutotuneState; track: Track }> = ({
   const update = (fps: number | null) => {
     setTarget(fps);
     queued.current = true;
-    send(fps);
+    send(state.gameId, fps);
   };
 
   return (
@@ -127,7 +127,7 @@ const ClawAutotune: FC<{
       />
     </DeckyRow>
     {state.enabled && state.running && (
-      <TargetFps state={state} track={track} />
+      <TargetFps key={state.gameId} state={state} track={track} />
     )}
     {state.enabled && (
       <DeckyRow>

@@ -366,10 +366,9 @@ class Plugin:
       decky_plugin.logger.error(f'main#set_claw_autotune {e}')
       return False
 
-  async def set_claw_autotune_target(self, fps: int | None):
+  async def set_claw_autotune_target(self, gameId: str, fps: int | None):
     try:
-      autotune.set_target(fps)
-      return True
+      return autotune.set_target(gameId, fps)
     except Exception as e:
       decky_plugin.logger.error(f'main#set_claw_autotune_target {e}')
       return False
@@ -423,12 +422,12 @@ class Plugin:
   async def _uninstall(self):
     decky_plugin.logger.info("SimpleDeckyTDP Uninstalling")
     if device_utils.is_msi_claw_8_ex_ai():
+      await asyncio.to_thread(claw_vrr.remove_if_ours)
       # Hand the fans back to the firmware; nothing would re-apply a custom
       # curve once the plugin is gone.
       from devices import msi_wmi
       msi_wmi.set_fan_auto()
       claw_gpu.set_efficiency_mode(False)
-      await asyncio.to_thread(claw_vrr.remove_if_ours)
 
   # Migrations that should be performed before entering `_main()`.
   async def _migration(self):

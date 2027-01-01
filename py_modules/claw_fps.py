@@ -6,6 +6,9 @@ when the overlay is hidden. mangoapp writes one row per frame to
 control socket. Protocol and file format: MangoHud src/control.cpp and
 src/logging.cpp.
 
+The plugin runs as root and this directory belongs to the user, so nothing in
+it is trusted: links, pipes and devices are not opened, and each read is limited.
+
 Only files that appeared after this module turned logging on are deleted. A log
 someone else is already writing is read and left alone.
 
@@ -14,9 +17,11 @@ With frame generation the rate includes generated frames.
 import glob
 import os
 import socket
+import stat
 import time
 
 import decky_plugin
+from plugin_settings import get_saved_settings, set_setting
 
 CONTROL_SOCKET = '\0mangohud'
 SOCKET_TIMEOUT_S = 0.5
@@ -29,6 +34,10 @@ ACTIVE_S = 3
 # file now and then.
 MAX_LOG_BYTES = 5_000_000
 CLEAN_UP_S = 3
+MAX_READ_BYTES = 1_000_000
+MAX_FRAMETIME_MS = 10_000
+# Our current log, so a plugin that was killed can take it back.
+LOG_SETTING = 'clawFpsLog'
 
 
 def _send(command):
@@ -50,7 +59,7 @@ class FpsReader:
     self._finished = set()
     self._own = set()  # logs that appeared after we turned logging on
     self._owned = False
-    self._path = None
+    self.path = None
     self._position = 0
     self._last_rows = 0.0
     self._restart = False
@@ -61,21 +70,37 @@ class FpsReader:
 
   def _is_active(self, path):
     try:
-      return time.time() - os.path.getmtime(path) < ACTIVE_S
+      return time.time() - os.lstat(path).st_mtime < ACTIVE_S
     except OSError:
       return False
 
   def start(self):
     self._before = set(self._logs())
     self._last_rows = time.monotonic()
-    foreign = [path for path in self._before if self._is_active(path)]
+    leftover = get_saved_settings().get(LOG_SETTING)
+    if leftover in self._before:
+      self._own.add(leftover)
+    foreign = [path for path in self._before - self._own if self._is_active(path)]
     if foreign:
       self._owned = False
       self._follow(foreign[0], at_end=True)
       return
     self._owned = True
-    self._path = None
+    if leftover in self._before:
+      self._rotate()
+      self.clean_up()
+      return
+    self.path = None
     _send(b':logging=1;')
+
+  def _rotate(self):
+    """Stop the log. The next read starts a new one: file names have a
+    resolution of one second, so doing both now would reopen the same file."""
+    _send(b':logging=0;')
+    if self.path:
+      self._finished.add(self.path)
+    self.path = None
+    self._restart = True
 
   def stop(self):
     """Turn our log off. mangoapp writes a summary file a moment later, so call
@@ -85,7 +110,7 @@ class FpsReader:
       _send(b':logging=0;')
       self.clean_up()
     self._owned = False
-    self._path = None
+    self.path = None
 
   def clean_up(self, keep=None):
     """Delete the logs we turned on, and their summaries."""
@@ -101,9 +126,9 @@ class FpsReader:
           decky_plugin.logger.error(f'{__name__} could not delete {path}: {e}')
 
   def _follow(self, path, at_end=False):
-    self._path = path
+    self.path = path
     try:
-      self._position = os.path.getsize(path) if at_end else 0
+      self._position = os.lstat(path).st_size if at_end else 0
     except OSError:
       self._position = 0
 
@@ -113,8 +138,9 @@ class FpsReader:
       return
     self._own.update(candidates)
     newest = max(candidates)  # the name holds the start time
-    if newest != self._path:
+    if newest != self.path:
       self._follow(newest)
+      set_setting(LOG_SETTING, newest)
       self.clean_up(keep=newest)
 
   def read(self):
@@ -124,34 +150,41 @@ class FpsReader:
       _send(b':logging=1;')
     if self._owned:
       self._find_log()
-    frametimes = self._read_frametimes() if self._path else []
+    frametimes = self._read_frametimes() if self.path else []
     now = time.monotonic()
     if frametimes:
       self._last_rows = now
       if self._owned and self._position > MAX_LOG_BYTES:
-        # Turned on again by the next read: file names have a resolution of
-        # one second, so doing both now would reopen the same file.
-        _send(b':logging=0;')
-        self._finished.add(self._path)
-        self._path = None
-        self._restart = True
+        self._rotate()
       return 1000 * len(frametimes) / sum(frametimes)
     if now - self._last_rows > RETRY_S:
       self._last_rows = now
       if self._owned:
-        _send(b':logging=1;')  # ignored if it is already on
+        # Off first: mangoapp ignores a start while it logs, even when its file
+        # is gone.
+        self._rotate()
       else:
         self.start()
     return None
 
+  def _read_new_bytes(self):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    descriptor = os.open(self.path, flags)
+    try:
+      if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        return b''
+      return os.pread(descriptor, MAX_READ_BYTES, self._position)
+    finally:
+      os.close(descriptor)
+
   def _read_frametimes(self):
     try:
-      with open(self._path, 'rb') as file:
-        file.seek(self._position)
-        data = file.read()
+      data = self._read_new_bytes()
     except OSError:
       return []
     end = data.rfind(b'\n') + 1  # the last row may be half written
+    if not end and len(data) == MAX_READ_BYTES:
+      end = len(data)  # not a log: skip it
     self._position += end
     frametimes = []
     for row in data[:end].decode('utf-8', 'replace').splitlines():
@@ -161,6 +194,6 @@ class FpsReader:
         frametime = float(columns[1])
       except (IndexError, ValueError):
         continue  # headers
-      if frametime > 0:
+      if 0 < frametime < MAX_FRAMETIME_MS:
         frametimes.append(frametime)
     return frametimes

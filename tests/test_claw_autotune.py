@@ -53,7 +53,7 @@ class TunerTests(unittest.TestCase):
 
   def test_frame_limited_game_goes_to_the_floor(self):
     tuner = self.tuner()
-    run(tuner, lambda tdp: 60, 900)
+    run(tuner, lambda tdp: 60, 800)
     self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 8))
 
   def test_power_limited_game_stays_near_the_ceiling(self):
@@ -83,19 +83,19 @@ class TunerTests(unittest.TestCase):
 
   def test_heavier_scene_raises_the_tdp(self):
     tuner = self.tuner()
-    run(tuner, knee(15, 60, 3), 900)
+    run(tuner, knee(15, 60, 3), 800)
     held = tuner.tdp
-    run(tuner, knee(22, 60, 3), 900)
+    run(tuner, knee(22, 60, 3), 800)
     self.assertEqual((held, tuner.phase, tuner.tdp), (14, HOLD, 21))
 
   def test_checks_get_rarer(self):
     tuner = self.tuner()
-    run(tuner, lambda tdp: 60, 900)
+    run(tuner, lambda tdp: 60, 800)
     self.assertGreater(tuner.interval, claw_autotune.FIRST_CHECK_S)
 
   def test_searches_again_after_a_while(self):
     tuner = self.tuner()
-    run(tuner, lambda tdp: 60, 900)
+    run(tuner, lambda tdp: 60, 800)
     tuner.clock.now += claw_autotune.RESCAN_S
     run(tuner, lambda tdp: 60, 10)
     self.assertEqual((tuner.phase, tuner.tdp), (COMPARE, 30))
@@ -105,6 +105,29 @@ class TunerTests(unittest.TestCase):
     self.assertEqual((tuner.phase, tuner.tdp, tuner.learning), (HOLD, 14, False))
     run(tuner, knee(20, 60, 3), 600)
     self.assertEqual((tuner.phase, tuner.tdp), (HOLD, 19))
+
+  def test_a_menu_result_does_not_last(self):
+    tuner = self.tuner(ceiling=25)
+    run(tuner, lambda tdp: 30, 400)  # capped cutscene, then a game at 30 fps
+    self.assertEqual(tuner.good, 8)
+    used = run(tuner, lambda tdp: 3.6 * tdp, 400)
+    self.assertGreaterEqual(min(used[300:]), 23)
+
+  def test_uneven_game_does_not_keep_a_low_tdp(self):
+    tuner = self.tuner(ceiling=20)
+    run(tuner, lambda tdp: 60, 300)
+    self.assertEqual(tuner.good, 8)
+    used = run(tuner, lambda tdp: (70 if tuner.clock.now % 34 < 17 else 110) * tdp / 20, 500)
+    self.assertGreaterEqual(min(used[400:]), 17)
+
+  def test_stutter_at_a_low_tdp_is_judged(self):
+    tuner = self.tuner(ceiling=25)
+    def game(tdp):
+      if tdp >= 20:
+        return 60
+      return 5 if tuner.clock.now % 4 == 0 else 60
+    used = run(tuner, game, 600)
+    self.assertGreaterEqual(min(used[500:]), 19)
 
   def test_ceiling_at_the_floor(self):
     tuner = self.tuner(ceiling=8)
@@ -122,10 +145,18 @@ class TargetTunerTests(unittest.TestCase):
 
   def test_capped_game_finds_the_lowest_tdp(self):
     tuner = self.tuner()
-    used = run(tuner, lambda tdp: min(60, 5 * tdp), 900)
+    used = run(tuner, lambda tdp: min(60, 5 * tdp), 800)
     self.assertTrue(all(11 <= tdp <= 12 for tdp in used[400:]), used[400:])
-    self.assertGreater(sum(tdp == 12 for tdp in used[400:]) / 500, 0.9)
+    self.assertGreater(sum(tdp == 12 for tdp in used[400:]) / 400, 0.9)
     self.assertEqual(tuner.probe_wait, claw_autotune.MAX_PROBE_S)
+
+  def test_returns_to_the_last_tdp_after_a_load(self):
+    tuner = self.tuner()
+    game = lambda tdp: min(60, 5 * tdp)
+    run(tuner, game, 600)
+    self.assertEqual(run(tuner, lambda tdp: 3, 8)[-1], 25)
+    used = run(tuner, game, 60)
+    self.assertTrue(all(tdp <= 12 for tdp in used[10:]), used)
 
   def test_out_of_reach_stays_at_the_ceiling(self):
     used = run(self.tuner(target=120), lambda tdp: 3 * tdp, 300)
@@ -156,7 +187,9 @@ class FakeReader:
   def stop(self):
     self.stopped = True
 
-  def clean_up(self):
+  path = None
+
+  def clean_up(self, keep=None):
     pass
 
   def read(self):
@@ -206,7 +239,7 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.request(25)
     self.autotune.set_enabled(True)
     self.autotune.set_game('123')
-    self.play(900)
+    self.play(800)
     self.request(25)
     self.assertEqual(self.applied[-1], 8)
 
@@ -214,7 +247,7 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.request(25)
     self.autotune.set_enabled(True)
     self.autotune.set_game('123')
-    self.play(900)
+    self.play(800)
     reader = self.autotune.reader
     self.autotune.set_game('default')
     self.assertEqual(self.applied[-1], 25)
@@ -224,7 +257,7 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.request(25)
     self.autotune.set_enabled(True)
     self.autotune.set_game('123')
-    self.play(900)
+    self.play(800)
     self.request(15)
     self.assertEqual(self.applied[-1], 15)
     self.assertTrue(self.autotune.learning())
@@ -233,7 +266,7 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.request(25)
     self.autotune.set_enabled(True)
     self.autotune.set_game('123')
-    self.play(900)
+    self.play(800)
     self.autotune.set_game('default')
     self.autotune.set_game('123')
     self.assertEqual((self.autotune.tuner.tdp, self.autotune.learning()), (8, False))
@@ -248,7 +281,7 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.request(25)
     self.autotune.set_enabled(True)
     self.autotune.set_game('2240841207', 'Heroic Games Launcher')
-    self.play(900)
+    self.play(800)
     self.assertEqual(self.applied[-1], 8)
     self.autotune.set_game('default')
     self.autotune.set_game('2240841207', 'Heroic Games Launcher')
@@ -262,6 +295,55 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.play(1)
     self.assertIsNone(self.autotune.tuner)
 
+  async def test_starts_when_tdp_control_comes_back(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.tdp_control = False
+    self.play(1)
+    self.tdp_control = True
+    self.request(25)
+    self.assertIsNotNone(self.autotune.tuner)
+
+  async def test_lost_frame_rate_gives_the_ceiling_back(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.play(300)
+    self.assertEqual(self.applied[-1], 8)
+    self.autotune.reader.fps = None
+    self.play(claw_autotune.BLIND_S)
+    self.assertEqual(self.applied[-1], 25)
+    self.request(25)
+    self.assertEqual(self.applied[-1], 25)
+    self.autotune.reader.fps = 60
+    self.play(1)
+    self.assertEqual(self.applied[-1], 8)
+
+  async def test_ceiling_is_not_saved_as_a_result(self):
+    claw_autotune._save_tdp('123', 25, 12)
+    self.assertEqual(claw_autotune._saved_tdp('123', 25), 12)
+    claw_autotune._save_tdp('123', 25, None)
+    self.assertIsNone(claw_autotune._saved_tdp('123', 25))
+
+  async def test_damaged_settings_do_not_stop_it(self):
+    for damaged in ({'results': {'123': 5}, 'targets': 3}, {'results': [], 'targets': {'123': 'x'}}):
+      set_setting(claw_autotune.SETTINGS_KEY, {'enabled': True, **damaged})
+      self.request(25)
+      self.autotune.set_game('123')
+      self.assertIsNotNone(self.autotune.tuner)
+      self.assertTrue(self.autotune.set_target('123', 60))
+      self.autotune.set_game('default')
+
+  async def test_shutdown_is_final(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    with mock.patch.object(claw_autotune.asyncio, 'sleep', mock.AsyncMock()):
+      await self.autotune.shutdown()
+    self.request(25)
+    self.assertIsNone(self.autotune.tuner)
+
   async def test_no_bursts_while_learning(self):
     claw_features.update_settings(burstEnabled=True, burstLimit=37)
     self.assertEqual(claw_features.burst_limit_for(20), 37)
@@ -269,27 +351,28 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.autotune.set_enabled(True)
     self.autotune.set_game('123')
     self.assertEqual(claw_features.burst_limit_for(20), 20)
-    self.play(900)
+    self.play(800)
     self.assertEqual(claw_features.burst_limit_for(20), 37)
 
   async def test_target_is_saved_per_game(self):
     self.request(25)
     self.autotune.set_enabled(True)
-    self.autotune.set_target(60)  # no game: nothing to set it for
+    self.autotune.set_target('123', 60)  # no game: nothing to set it for
     self.autotune.set_game('123')
     self.assertIsNone(self.autotune.get_state()['target'])
-    self.autotune.set_target(500)
+    self.assertFalse(self.autotune.set_target('456', 60))  # the panel was behind
+    self.autotune.set_target('123', 500)
     self.assertEqual(self.autotune.get_state()['target'], 120)
-    self.autotune.set_target(50)
+    self.autotune.set_target('123', 50)
     self.assertEqual((self.autotune.tuner.phase, self.autotune.tuner.target), (TARGET, 50))
-    self.play(900)
+    self.play(800)
     self.assertEqual(self.applied[-1], 8)
     self.assertNotIn('results', claw_autotune._settings())
     self.autotune.set_game('456')
     self.assertEqual(self.autotune.tuner.phase, COMPARE)
     self.autotune.set_game('123')
     self.assertEqual(self.autotune.tuner.phase, TARGET)
-    self.autotune.set_target(None)
+    self.autotune.set_target('123', None)
     self.assertEqual((self.autotune.tuner.phase, self.applied[-1]), (COMPARE, 25))
 
   async def test_loop_runs_and_ends(self):
@@ -298,7 +381,7 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
       self.autotune.set_enabled(True)
       self.autotune.set_game('123')
       task = self.autotune.task
-      for _ in range(900):
+      for _ in range(800):
         await asyncio.sleep(0)
       self.assertEqual(self.autotune.tuner.phase, HOLD)
       self.autotune.set_enabled(False)
@@ -345,6 +428,42 @@ class FpsReaderTests(unittest.TestCase):
     self.assertEqual(self.sent[-1], b':logging=0;')
     self.assertCountEqual(os.listdir(self.home), [os.path.basename(path) for path in (old, next_game)])
 
+  def test_does_not_trust_the_file(self):
+    reader = claw_fps.FpsReader(self.home)
+    reader.start()
+    path = os.path.join(self.home, 'mangoapp_2026-01-02_00-00-00.csv')
+    secret = self.log('secret', '100,10,1\n')
+    os.mkfifo(path)
+    self.assertIsNone(reader.read())  # would block for ever
+    os.remove(path)
+    os.symlink(secret, path)
+    self.assertIsNone(reader.read())
+    os.remove(path)
+    with open(path, 'wb') as file:
+      file.truncate(100_000_000)
+    self.assertIsNone(reader.read())
+    self.assertEqual(reader._position, claw_fps.MAX_READ_BYTES)
+    os.remove(path)
+    self.log(os.path.basename(path), '1,inf,1\n1,nan,1\n1,-5,1\n')
+    reader._position = 0
+    self.assertIsNone(reader.read())
+    reader.stop()
+    self.assertEqual(os.listdir(self.home), ['secret'])
+
+  def test_takes_its_log_back_after_a_crash(self):
+    killed = claw_fps.FpsReader(self.home)
+    killed.start()
+    self.log('mangoapp_2026-01-02_00-00-00.csv', HEADER + '100,10,1\n')
+    killed.read()
+    reader = claw_fps.FpsReader(self.home)
+    reader.start()
+    self.assertEqual(self.sent[-1], b':logging=0;')
+    self.assertEqual(os.listdir(self.home), [])
+    reader.read()
+    self.assertEqual(self.sent[-1], b':logging=1;')
+    self.log('mangoapp_2026-01-02_00-00-09.csv', HEADER + '100,10,1\n')
+    self.assertAlmostEqual(reader.read(), 100)
+
   def test_leaves_someone_elses_log_alone(self):
     path = self.log('mangoapp_2026-01-02_00-00-00.csv', HEADER + '100,10,1\n')
     reader = claw_fps.FpsReader(self.home)
@@ -375,7 +494,8 @@ class FpsReaderTests(unittest.TestCase):
     reader.read()
     reader._last_rows -= claw_fps.RETRY_S + 1
     reader.read()
-    self.assertEqual(self.sent, [b':logging=1;', b':logging=1;'])
+    reader.read()
+    self.assertEqual(self.sent, [b':logging=1;', b':logging=0;', b':logging=1;'])
     reader.stop()
     self.assertFalse(os.path.exists(path))
 

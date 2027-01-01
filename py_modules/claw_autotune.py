@@ -8,9 +8,10 @@ move far more with the scene than with a few watts (Severed Steel at a constant
 thrown away, and a game that stays too uneven keeps the best TDP that passed.
 
   compare  search between the floor and the ceiling;
-  hold     keep the result. When the frame rate changes, compare that one TDP
-           with the ceiling again and go up if it no longer passes. Checks get
-           rarer each time. Search again after RESCAN_S.
+  hold     keep the result, but compare that one TDP with the ceiling again now
+           and then, sooner when the frame rate drops, and go up if it no longer
+           passes: a menu or a capped cutscene says nothing about the game.
+           Search again after RESCAN_S.
 
 With a target frame rate, TargetTuner runs instead of that search: it moves the
 TDP up and down between the floor and the slider's value to stay at the target.
@@ -44,10 +45,16 @@ SAME_SCENE = 0.05        # ceiling windows further apart than this: scene change
 DIP = 0.4                # a second below this share of its window: a load hitch
 FIRST_STEP_W = 3
 MAX_VOID = 5             # comparisons thrown away in a row before giving up
-SHIFT = 0.15             # a change this large in hold is worth a check
-FIRST_CHECK_S = 45       # no check in hold before this, doubling each time
-MAX_CHECK_S = 900
+DROP = 0.15              # a fall this large in hold is worth a check
+MAX_RETAKES = 2          # windows taken again after a hitch, in a row
+FIRST_CHECK_S = 45       # until the first check in hold, doubling each time
+MAX_CHECK_S = 240
 RESCAN_S = 1800
+CEILING_RESCAN_S = 900   # when nothing below the ceiling passed
+
+BLIND_S = 10             # no frame rate for this long: back to the ceiling
+RESUME_SAMPLES = 16      # ignored after a resume (see "Max TDP on Resume")
+REPORT_S = 300           # between two summaries in the log
 
 COMPARE, HOLD, TARGET = 'compare', 'hold', 'target'
 
@@ -60,6 +67,7 @@ TDP_PER_FPS = 1.3        # TDP grows about this power of the frame rate
 MAX_DOWN_W = 3           # per decision; going up has no limit
 FIRST_PROBE_S = 10       # at the target this long: try 1 W less ...
 MAX_PROBE_S = 120        # ... waiting twice as long after each failed try
+LOADING = 0.6            # below this share: a load or a cutscene, not a scene
 PROBE_JUDGED_S = 15      # falling short this soon after a try: the try failed
 
 
@@ -77,7 +85,7 @@ class Tuner:
     self.searched_at = clock()
     if saved_tdp:
       self.good = min(self.ceiling, max(floor, saved_tdp))
-      self._hold(unchecked=True)
+      self._hold()
     else:
       self.restart()
 
@@ -94,9 +102,10 @@ class Tuner:
   def learning(self):
     return self.phase != HOLD
 
-  def settle(self):
+  def settle(self, samples=SETTLE_SAMPLES):
     self.window = []
-    self.settling = SETTLE_SAMPLES
+    self.retakes = 0
+    self.settling = samples
 
   def _set_tdp(self, tdp):
     self.tdp = tdp
@@ -105,6 +114,7 @@ class Tuner:
   def _compare(self, candidate):
     self.phase = COMPARE
     self.voids = 0
+    self.void_loss = 0     # what the candidate lost in those, added up
     self.reference = None  # rate of the last ceiling window
     self.trial = None      # rate of the candidate's window
     self.candidate = max(self.bad + 1, min(candidate, self.good))
@@ -112,20 +122,18 @@ class Tuner:
     if self.ceiling == self.floor:
       self._finish()
 
-  def _hold(self, unchecked):
+  def _hold(self):
     self.phase = HOLD
     self.held_since = self.clock()
-    self.unchecked = unchecked  # one pass can be luck: compare once more
     self.usual_fps = None       # the first window in hold
-    self.shifts = 0
+    self.drops = 0
     self._set_tdp(self.good)
 
   def _finish(self):
-    held, self.checking = self.checking, None
-    passed_again = held is not None and self.good == held
+    self.checking = None
     self.interval = min(MAX_CHECK_S, 2 * self.interval) if self.finished else FIRST_CHECK_S
     self.finished = True
-    self._hold(unchecked=not passed_again)
+    self._hold()
 
   def add(self, fps):
     if self.settling > 0:
@@ -137,8 +145,10 @@ class Tuner:
     average = sum(self.window) / len(self.window)
     hitch = min(self.window) < average * DIP
     self.window = []
-    if hitch:
+    if hitch and self.retakes < MAX_RETAKES:
+      self.retakes += 1
       return  # loading or a pause: take this window again
+    self.retakes = 0      # a hitch every time: the TDP may be the cause
     self.fps = average
     if self.phase == HOLD:
       self._watch(average)
@@ -159,13 +169,16 @@ class Tuner:
     most = (before + fps) / 2
     if abs(before - fps) > SAME_SCENE * most:
       self.voids += 1
+      self.void_loss += most - trial
       if self.voids >= MAX_VOID:
-        # Too uneven to learn more here: keep what passed before.
-        if self.checking is not None and self.bad < self.checking:
+        # Too uneven for single comparisons. Keep what passed before, unless it
+        # was clearly slower over all of them.
+        slower = self.void_loss / self.voids > max(most * KEEP_PCT / 100, KEEP_FPS)
+        if self.checking is not None and self.bad < self.checking and not slower:
           self.good = self.checking
         return self._finish()
       return self._set_tdp(self.candidate)
-    self.voids = 0
+    self.voids = self.void_loss = 0
     if trial >= most - max(most * KEEP_PCT / 100, KEEP_FPS):
       self.good = self.candidate
     else:
@@ -184,15 +197,15 @@ class Tuner:
   # --- hold ------------------------------------------------------------------
   def _watch(self, fps):
     held_for = self.clock() - self.held_since
-    if self.clock() - self.searched_at >= RESCAN_S:
+    rescan = RESCAN_S if self.good < self.ceiling else CEILING_RESCAN_S
+    if self.clock() - self.searched_at >= rescan:
       return self.restart()
     if self.good >= self.ceiling:
       return  # nothing below was good enough; the next search may find more
     if self.usual_fps is None:
       self.usual_fps = fps
-    shifted = abs(fps - self.usual_fps) >= SHIFT * self.usual_fps
-    self.shifts = self.shifts + 1 if shifted else 0
-    if held_for >= self.interval and (self.unchecked or self.shifts >= 2):
+    self.drops = self.drops + 1 if fps <= (1 - DROP) * self.usual_fps else 0
+    if held_for >= self.interval or (held_for >= FIRST_CHECK_S and self.drops >= 2):
       # Does the held TDP still pass? If not, search between it and the ceiling.
       self.checking = self.good
       self.good, self.bad = self.ceiling, self.checking - 1
@@ -220,16 +233,19 @@ class TargetTuner:
 
   def set_target(self, target):
     self.target = target
+    self.steady = self.ceiling  # last TDP that reached the target
     self.probe_wait = FIRST_PROBE_S
 
   def restart(self):
+    self.steady = self.ceiling
+    self.loading = False
     self.probed_at = None
     self.probe_wait = FIRST_PROBE_S
     self._set_tdp(self.ceiling)
 
-  def settle(self):
+  def settle(self, samples=SETTLE_SAMPLES):
     self.window = []
-    self.settling = SETTLE_SAMPLES
+    self.settling = samples
 
   def _set_tdp(self, tdp):
     self.tdp = max(self.floor, min(self.ceiling, tdp))
@@ -251,9 +267,20 @@ class TargetTuner:
       if self.probed_at is not None and now - self.probed_at <= PROBE_JUDGED_S:
         self.probe_wait = min(MAX_PROBE_S, 2 * self.probe_wait)
       self.probed_at = None
+      self.loading = self.loading or share < LOADING
       if self.tdp < self.ceiling:
-        self._set_tdp(max(self.tdp + 1, self._needed(share)))
-    elif self.tdp <= self.floor:
+        needed = max(self.tdp + 1, self._needed(share))
+        if needed > self.tdp + 1 and not self.loading:
+          self.probe_wait = FIRST_PROBE_S  # a heavier scene: feel the way again
+        self._set_tdp(needed)
+      return
+    if self.loading:
+      # The load is over: go back instead of walking down from the ceiling.
+      self.loading = False
+      if self.steady < self.tdp:
+        return self._set_tdp(self.steady)
+    self.steady = self.tdp
+    if self.tdp <= self.floor:
       return
     elif share > TARGET_HIGH:
       self.probed_at = None
@@ -284,12 +311,13 @@ def get_target(game_id):
   """The game's target frame rate, or None to keep nearly the full rate."""
   targets = _settings().get('targets')
   target = targets.get(game_id) if isinstance(targets, dict) else None
-  return target if isinstance(target, int) else None
+  return target if isinstance(target, int) and target in range(TARGET_RANGE[0], TARGET_RANGE[1] + 1) else None
 
 
 def _save_target(game_id, target):
   settings = _settings()
-  targets = dict(settings.get('targets') or {})
+  targets = settings.get('targets')
+  targets = dict(targets) if isinstance(targets, dict) else {}
   if target is None:
     targets.pop(game_id, None)
   else:
@@ -299,18 +327,21 @@ def _save_target(game_id, target):
 
 def _saved_tdp(game_id, ceiling):
   results = _settings().get('results')
-  tdp = results.get(game_id, {}).get(str(ceiling)) if isinstance(results, dict) else None
-  return tdp if isinstance(tdp, int) and tdp > 0 else None
+  game = results.get(game_id) if isinstance(results, dict) else None
+  tdp = game.get(str(ceiling)) if isinstance(game, dict) else None
+  return tdp if isinstance(tdp, int) and 0 < tdp < ceiling else None
 
 
 def _save_tdp(game_id, ceiling, tdp):
-  """Results are kept per game and ceiling, so battery and charger TDPs do not
+  """Save a result, or forget it with None. Results are kept per game and ceiling, so battery and charger TDPs do not
   overwrite each other."""
   settings = _settings()
-  settings.pop('games', None)  # results of an unreleased version
   results = settings.get('results') if isinstance(settings.get('results'), dict) else {}
-  results = {**results, game_id: {**results.get(game_id, {}), str(ceiling): tdp}}
-  set_setting(SETTINGS_KEY, {**settings, 'results': results})
+  game = dict(results.get(game_id) or {})
+  game.pop(str(ceiling), None)
+  if tdp is not None:
+    game[str(ceiling)] = tdp
+  set_setting(SETTINGS_KEY, {**settings, 'results': {**results, game_id: game}})
 
 
 # ---------------------------------------------------------------------------
@@ -326,6 +357,32 @@ def is_launcher(name):
   return str(name or '').lower().startswith(LAUNCHERS)
 
 
+class _Report:
+  """What happened since the last line in the log."""
+
+  def __init__(self):
+    self.samples = self.fps = self.tdp = self.reached = self.target = 0
+    self.lowest = self.highest = None
+
+  def add(self, fps, tuner):
+    self.samples += 1
+    self.fps += fps
+    self.tdp += tuner.tdp
+    self.lowest = min(self.lowest or tuner.tdp, tuner.tdp)
+    self.highest = max(self.highest or tuner.tdp, tuner.tdp)
+    self.target = tuner.target if tuner.phase == TARGET else 0
+    self.reached += fps >= TARGET_LOW * self.target
+
+  def __str__(self):
+    if not self.samples:
+      return 'No frame rate was measured'
+    text = (f'Last {self.samples} s: {self.fps / self.samples:.0f} fps, '
+            f'{self.tdp / self.samples:.1f} W on average, {self.lowest}-{self.highest} W')
+    if self.target:
+      text += f', {100 * self.reached / self.samples:.0f} % at the target of {self.target} fps'
+    return text
+
+
 class Autotune:
   def __init__(self):
     self.game_id = NO_GAME
@@ -335,7 +392,8 @@ class Autotune:
     self.reader = None
     self.task = None
     self._saved = None
-    self._stopped_reader = None
+    self._silent = 0           # samples without a frame rate
+    self._report = None
 
   def _allowed(self):
     import advanced_options
@@ -348,7 +406,11 @@ class Autotune:
       self.requested_tdp = requested
       if self.tuner:
         self._new_tuner()
-    return self.tuner.tdp if self.tuner else requested
+    if not self.tuner and self.game_id != NO_GAME:
+      self.update(apply=False)  # TDP control was off when the game started
+    if not self.tuner:
+      return requested
+    return self.tuner.ceiling if self._silent >= BLIND_S else self.tuner.tdp
 
   def learning(self):
     return bool(self.tuner and self.tuner.learning)
@@ -369,15 +431,18 @@ class Autotune:
     if self.requested_tdp is not None:
       cpu_utils.set_tdp(self.effective_tdp(self.requested_tdp))
 
-  def update(self):
+  def update(self, apply=True):
     """Start or stop to match the settings and the running game."""
     wanted = self.game_id != NO_GAME and self.requested_tdp is not None and self._allowed()
     if wanted and not self.tuner:
       self._new_tuner()
+      self._silent = 0
+      self._report = _Report()
       self.reader = FpsReader()
       self.reader.start()
       self.task = asyncio.get_running_loop().create_task(self._loop())
-      self._apply()
+      if apply:
+        self._apply()
       decky_plugin.logger.info(f'{__name__} started, ceiling {self.tuner.ceiling} W')
     elif not wanted and self.tuner:
       self.stop()
@@ -391,17 +456,24 @@ class Autotune:
       self.task = None
     reader, self.reader = self.reader, None
     reader.stop()
-    asyncio.get_running_loop().call_later(CLEAN_UP_S, reader.clean_up)
-    self._stopped_reader = reader
-    self._apply()
-    decky_plugin.logger.info(f'{__name__} stopped')
+    asyncio.get_running_loop().call_later(CLEAN_UP_S, self._clean_up, reader)
+    import cpu_utils
+    if self.requested_tdp is not None:
+      cpu_utils.set_tdp(self.requested_tdp)
+    decky_plugin.logger.info(f'{__name__} stopped. {self._report}')
 
   async def shutdown(self):
     """Stop for good; wait for the summary file so nothing is left behind."""
+    self.game_id = NO_GAME  # a late TDP request must not start it again
     if self.tuner:
+      reader = self.reader
       self.stop()
       await asyncio.sleep(1)
-      self._stopped_reader.clean_up()
+      reader.clean_up()
+
+  def _clean_up(self, reader):
+    # The next log can have the same name when it started in the same second.
+    reader.clean_up(keep=self.reader.path if self.reader else None)
 
   def set_game(self, game_id, name=None):
     game_id = str(game_id or NO_GAME)
@@ -415,10 +487,11 @@ class Autotune:
     set_setting(SETTINGS_KEY, {**_settings(), 'enabled': bool(enabled)})
     self.update()
 
-  def set_target(self, target):
-    """Set the running game's target frame rate; None turns it off."""
-    if self.game_id == NO_GAME:
-      return
+  def set_target(self, game_id, target):
+    """Set the running game's target frame rate; None turns it off. Refused when
+    another game started while the panel was open."""
+    if self.game_id == NO_GAME or str(game_id) != self.game_id:
+      return False
     if target is not None:
       target = max(TARGET_RANGE[0], min(TARGET_RANGE[1], int(target)))
     _save_target(self.game_id, target)
@@ -428,6 +501,7 @@ class Autotune:
       else:
         self._new_tuner()
         self._apply()
+    return True
 
   def measure_again(self):
     if self.tuner:
@@ -437,7 +511,7 @@ class Autotune:
   def resumed(self):
     """Frame rates from around a sleep say nothing about the game."""
     if self.tuner:
-      self.tuner.settle()
+      self.tuner.settle(RESUME_SAMPLES)
 
   async def _loop(self):
     while True:
@@ -451,9 +525,23 @@ class Autotune:
     if not self._allowed():
       return self.stop()
     fps = self.reader.read()
-    if fps is None:
-      return
     tuner = self.tuner
+    if fps is None:
+      self._silent += 1
+      if self._silent == BLIND_S:
+        decky_plugin.logger.info(f'{__name__} no frame rate, back to {tuner.ceiling} W')
+        self._apply()
+      return
+    if self._silent >= BLIND_S:
+      self._silent = 0
+      tuner.settle()
+      self._apply()
+      return
+    self._silent = 0
+    self._report.add(fps, tuner)
+    if self._report.samples >= REPORT_S:
+      decky_plugin.logger.info(f'{__name__} {self._report}')
+      self._report = _Report()
     before = (tuner.tdp, tuner.learning)
     tuner.add(fps)
     if (tuner.tdp, tuner.learning) != before:
@@ -461,14 +549,18 @@ class Autotune:
         decky_plugin.logger.info(f'{__name__} {tuner.phase}: {tuner.good} W of {tuner.ceiling} W')
       self._apply()
     if self.remember and tuner.finished and not tuner.learning and tuner.good != self._saved:
-      self._saved = tuner.good
-      _save_tdp(self.game_id, tuner.ceiling, tuner.good)
+      # Not the ceiling itself: nothing was gained, so search again next time.
+      result = tuner.good if tuner.good < tuner.ceiling else None
+      if result != self._saved:
+        self._saved = result
+        _save_tdp(self.game_id, tuner.ceiling, result)
 
   def get_state(self):
     tuner = self.tuner
     state = {
       'enabled': is_enabled(),
       'running': bool(tuner),
+      'gameId': self.game_id,
       'target': get_target(self.game_id),
       'targetRange': TARGET_RANGE,
     }

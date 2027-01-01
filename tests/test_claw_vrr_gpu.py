@@ -1,6 +1,7 @@
 """Tests for the VRR 30-120 Hz fix and the GPU efficiency mode."""
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -88,7 +89,7 @@ class VrrTests(unittest.TestCase):
       file.write(data)
 
   def files(self):
-    return [name for _, _, names in os.walk(self.firmware) for name in names]
+    return sorted(name for _, _, names in os.walk(self.firmware) for name in names)
 
   def test_only_range_and_checksums_change(self):
     before, after = factory_edid(), claw_vrr.widen(factory_edid())
@@ -103,7 +104,7 @@ class VrrTests(unittest.TestCase):
   def test_on_and_off_leaves_nothing_behind(self):
     self.assertTrue(claw_vrr.set_enabled(True))
     self.assertIn(f'drm.edid_firmware=eDP-1:edid/{claw_vrr.EDID_FILE}', self.ostree.kargs)
-    self.assertEqual(self.files(), [claw_vrr.EDID_FILE])
+    self.assertEqual(self.files(), [claw_vrr.PATH_MARKER, claw_vrr.EDID_FILE])
     self.assertEqual(len(self.ostree.tracked), 1)
     state = claw_vrr.get_state()
     self.assertEqual((state['supported'], state['enabled'], state['active']), (True, True, False))
@@ -128,6 +129,47 @@ class VrrTests(unittest.TestCase):
     self.assertFalse(claw_vrr.set_enabled(True))
     self.assertEqual((self.ostree.kargs, self.files()), (['quiet'], []))
 
+  def test_a_firmware_path_set_by_the_user_stays(self):
+    argument = f'firmware_class.path={self.firmware}'
+    self.ostree = FakeOstree(argument)
+    self.assertTrue(claw_vrr.set_enabled(True))
+    self.assertTrue(claw_vrr.set_enabled(False))
+    self.assertEqual(self.ostree.kargs, [argument])
+
+  def test_another_screen_in_our_argument_stays(self):
+    claw_vrr.set_enabled(True)
+    ours = f'drm.edid_firmware=eDP-1:edid/{claw_vrr.EDID_FILE}'
+    self.ostree.kargs.remove(ours)
+    self.ostree.kargs.append(f'{ours},HDMI-A-1:edid/tv.bin')
+    self.assertTrue(claw_vrr.set_enabled(False))
+    self.assertIn('drm.edid_firmware=HDMI-A-1:edid/tv.bin', self.ostree.kargs)
+    self.assertIn(f'firmware_class.path={self.firmware}', self.ostree.kargs)
+
+  def test_can_be_turned_off_next_to_another_override(self):
+    claw_vrr.set_enabled(True)
+    self.ostree.kargs.append('drm.edid_firmware=HDMI-A-1:edid/tv.bin')
+    self.assertTrue(claw_vrr.get_state()['supported'])
+
+  def test_uninstall_hands_over_to_systemd(self):
+    claw_vrr.remove_if_ours()  # nothing to remove
+    claw_vrr.set_enabled(True)
+    run_dir = os.path.join(self.tmp, 'run')
+    os.makedirs(run_dir)
+    commands = []
+    real_mkdtemp = tempfile.mkdtemp
+    with mock.patch.object(claw_vrr, '_run', lambda command: (commands.append(command), (True, ''))[1]), \
+         mock.patch.object(claw_vrr.tempfile, 'mkdtemp', lambda prefix, dir: real_mkdtemp(prefix=prefix, dir=run_dir)):
+      claw_vrr.remove_if_ours()
+    self.assertEqual((len(commands), commands[0][0]), (1, 'systemd-run'))
+    # The copy must work without the plugin. No rpm-ostree here: it gives up.
+    script = commands[0][-1]
+    with open(script, encoding='utf-8') as file:
+      source = file.read().replace('REMOVE_TRIES = 20', 'REMOVE_TRIES = 1').replace('REMOVE_RETRY_S = 30', 'REMOVE_RETRY_S = 0')
+    with open(script, 'w', encoding='utf-8') as file:
+      file.write(source)
+    result = subprocess.run(['python3', '-I', '-B', script], capture_output=True, text=True, check=False)
+    self.assertEqual((result.returncode, os.listdir(run_dir)), (0, []), result.stderr)
+
   def test_foreign_settings_are_left_alone(self):
     for argument in ('drm.edid_firmware=eDP-1:edid/other.bin', 'firmware_class.path=/usr/local/fw'):
       self.ostree = FakeOstree(argument)
@@ -151,7 +193,7 @@ class VrrTests(unittest.TestCase):
     claw_vrr.set_enabled(True)
     self.ostree.fail = '--untrack'
     self.assertFalse(claw_vrr.set_enabled(False))
-    self.assertEqual(self.files(), [claw_vrr.EDID_FILE])
+    self.assertEqual(self.files(), [claw_vrr.PATH_MARKER, claw_vrr.EDID_FILE])
     self.ostree.fail = None
     self.assertTrue(claw_vrr.set_enabled(False))
     self.assertEqual(self.files(), [])
