@@ -522,6 +522,15 @@ class FpsReaderTests(unittest.TestCase):
     self.log('mangoapp_2026-01-02_00-00-09.csv', HEADER + '100,10,1\n')
     self.assertAlmostEqual(reader.read(), 100)
 
+  def test_removes_a_summary_left_by_the_last_run(self):
+    set_setting(claw_fps.LOG_SETTING, os.path.join(self.home, 'mangoapp_2026-01-02_00-00-00.csv'))
+    self.log('mangoapp_2026-01-02_00-00-00_summary.csv', 'x')
+    reader = claw_fps.FpsReader(self.home)
+    reader.start()
+    self.assertEqual(self.sent, [b':logging=1;'])
+    reader.stop()
+    self.assertEqual(os.listdir(self.home), [])
+
   def test_ignores_a_damaged_log_setting(self):
     for damaged in ([], {}, 5, '/etc/passwd'):
       set_setting(claw_fps.LOG_SETTING, damaged)

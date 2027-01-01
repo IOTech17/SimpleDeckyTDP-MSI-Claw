@@ -16,6 +16,7 @@ With frame generation the rate includes generated frames.
 """
 import glob
 import os
+import re
 import socket
 import stat
 import time
@@ -68,6 +69,10 @@ class FpsReader:
     return [path for path in glob.glob(os.path.join(self.directory, 'mangoapp_*.csv'))
             if not path.endswith('_summary.csv')]
 
+  def _is_log_name(self, path):
+    return os.path.dirname(path) == self.directory and \
+      re.fullmatch(r'mangoapp_[0-9_-]+\.csv', os.path.basename(path)) is not None
+
   def _is_active(self, path):
     try:
       return time.time() - os.lstat(path).st_mtime < ACTIVE_S
@@ -78,17 +83,17 @@ class FpsReader:
     self._before = set(self._logs())
     self._last_rows = time.monotonic()
     leftover = get_saved_settings().get(LOG_SETTING)
-    if not isinstance(leftover, str) or leftover not in self._before:
-      leftover = None
+    if isinstance(leftover, str) and self._is_log_name(leftover):
+      self._own.add(leftover)  # its late summary can be there without the log
     else:
-      self._own.add(leftover)
+      leftover = None
     foreign = [path for path in self._before - self._own if self._is_active(path)]
     if foreign:
       self._owned = False
       self._follow(foreign[0], at_end=True)
       return
     self._owned = True
-    if leftover:
+    if leftover in self._before:
       self._rotate()
       self.clean_up()
       return
