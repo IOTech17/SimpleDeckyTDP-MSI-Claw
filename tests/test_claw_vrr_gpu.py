@@ -272,6 +272,7 @@ class LoadReaderTests(unittest.TestCase):
     for clock, limited in ((2300, None), (1000, True), (0, None), ('', None)):
       self.set(5000, 'pl2', clock)
       self.assertEqual(reader.read()[1], limited)
+      self.assertTrue(reader.flagged)
 
   def test_unknown_when_it_cannot_be_read(self):
     self.assertEqual(claw_gpu.LoadReader().read(), (None, None))

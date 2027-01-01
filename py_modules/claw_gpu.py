@@ -77,6 +77,7 @@ class LoadReader:
     paths = sorted(glob.glob(GT_GLOB))
     self._gt = paths[0] if paths else None
     self._last = None  # (time, idle time), both in ms
+    self.flagged = False  # a power limit acted at the last read, at any clock
 
   def _text(self, name):
     try:
@@ -96,14 +97,14 @@ class LoadReader:
     if before and self._last and now > before[0] and self._last[1] >= before[1]:
       busy = max(0.0, 100 * (1 - (self._last[1] - before[1]) / (now - before[0])))
     reasons = self._text('freq0/throttle/reasons')
+    # Both power limits: which one acts depends on the burst limit.
+    self.flagged = 'pl1' in reasons or 'pl2' in reasons
     clock, top = self._text('freq0/act_freq'), self._text('freq0/rp0_freq')
     if not reasons or not clock.isdigit() or not top.isdigit():
       return busy, None
-    # Both power limits: which one acts depends on the burst limit.
-    limited = 'pl1' in reasons or 'pl2' in reasons
-    if limited and not 0 < int(clock) < SLOW_SHARE * int(top):
+    if self.flagged and not 0 < int(clock) < SLOW_SHARE * int(top):
       return busy, None  # boosting into the limit, or asleep: says nothing
-    return busy, limited
+    return busy, self.flagged
 
 
 class PowerReader:

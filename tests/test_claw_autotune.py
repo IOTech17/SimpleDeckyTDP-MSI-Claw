@@ -469,6 +469,41 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.play(10)  # no longer a single hitch
     self.assertGreater(self.applied[-1], before)
 
+  async def test_a_game_that_keeps_stuttering_is_judged(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.autotune.set_target('123', 60)
+    reader = self.autotune.reader
+    reader.fps = 90
+    self.play(20)
+    before = self.applied[-1]
+    for _ in range(20):
+      reader.fps, reader.without_hitch = 54, 60
+      self.play(1)
+      reader.fps, reader.without_hitch = 60, None
+      self.play(1)
+    self.assertGreater(self.applied[-1], before)
+
+  async def test_a_power_limit_at_any_clock_hides_unused_power(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.autotune.set_target('123', 60)
+    self.autotune.reader.fps = 90
+    self.play(20)
+    self.autotune.reader.fps = 50
+    self.autotune.power = mock.Mock(read=lambda: 5)
+    self.autotune.gpu = mock.Mock(read=lambda: (95, None), flagged=False)
+    self.play(6)
+    before = self.applied[-1]
+    self.assertLess(before, 25)
+    self.play(30)
+    self.assertEqual(self.applied[-1], before)
+    self.autotune.gpu.flagged = True
+    self.play(9)
+    self.assertGreater(self.applied[-1], before)
+
   async def test_a_slow_second_with_a_stuck_frame_still_raises(self):
     self.request(25)
     self.autotune.set_enabled(True)

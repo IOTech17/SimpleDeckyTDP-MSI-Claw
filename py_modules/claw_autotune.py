@@ -56,7 +56,8 @@ MAX_CHECK_S = 240
 RESCAN_S = 1800
 CEILING_RESCAN_S = 900   # when nothing below the ceiling passed
 
-MAX_HITCHES = 2          # seconds with a stuck frame skipped in a row
+MAX_HITCHES = 2          # seconds with a stuck frame skipped ...
+HITCH_CLEAR_S = 10       # ... until this many without one
 BLIND_S = 10             # no frame rate for this long: back to the ceiling
 RESUME_SAMPLES = 16      # ignored after a resume (see "Max TDP on Resume")
 REPORT_S = 300           # between two summaries in the log
@@ -452,6 +453,7 @@ class Autotune:
     self.task = None
     self._saved = None
     self._hitches = 0
+    self._since_hitch = 0
     self._silent = 0           # samples without a frame rate
     self._report = None
 
@@ -608,6 +610,8 @@ class Autotune:
     before = (tuner.tdp, tuner.learning)
     busy, limited = self.gpu.read()
     watts = self.power.read()
+    if self.gpu.flagged:
+      watts = None  # short peaks can hit the limit while the mean stays below
     if self._is_hitch(fps, limited):
       return
     tuner.add(fps, busy, limited, watts)
@@ -624,13 +628,17 @@ class Autotune:
 
   def _is_hitch(self, fps, limited):
     """One stuck frame in a second that was fine otherwise: more power does not
-    help, so a target does not react. Many in a row are judged as usual."""
+    help, so a target does not react. A game that keeps stuttering is judged as
+    usual: less power may be the cause."""
     tuner = self.tuner
     rest = self.reader.without_hitch
     hitch = tuner.phase == TARGET and not limited and rest is not None \
       and fps < TARGET_LOW * tuner.target <= rest
-    self._hitches = self._hitches + 1 if hitch else 0
-    return 0 < self._hitches <= MAX_HITCHES
+    self._since_hitch = 0 if hitch else self._since_hitch + 1
+    if self._since_hitch >= HITCH_CLEAR_S:
+      self._hitches = 0
+    self._hitches += hitch
+    return hitch and self._hitches <= MAX_HITCHES
 
   def get_state(self):
     tuner = self.tuner
