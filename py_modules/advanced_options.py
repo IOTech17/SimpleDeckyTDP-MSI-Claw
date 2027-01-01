@@ -263,7 +263,9 @@ def get_default_options():
     }
   }
 
-  options.append(force_disable_suspend_actions)
+  # The only suspend action is switching SMT back on, which the Claw lacks.
+  if not device_utils.is_msi_claw_8_ex_ai():
+    options.append(force_disable_suspend_actions)
 
   max_tdp_on_resume = {
     'name': t('ADVANCED_MAX_TDP_ON_RESUME', 'Max TDP On Resume'),
@@ -279,7 +281,10 @@ def get_default_options():
     }
   }
 
-  options.append(max_tdp_on_resume)
+  # Never worked on Intel: the maximum it needs is not saved there. It only
+  # delayed restoring the TDP.
+  if not device_utils.is_msi_claw_8_ex_ai():
+    options.append(max_tdp_on_resume)
 
 
   if not device_utils.is_intel():

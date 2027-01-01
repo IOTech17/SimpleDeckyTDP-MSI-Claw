@@ -329,7 +329,7 @@ const ClawPanel: FC<{
               label={label("CLAW_GPU_EFFICIENCY", "GPU efficiency mode")}
               description={label(
                 "CLAW_GPU_EFFICIENCY_DESC",
-                "The GPU prefers its most efficient clock. Can save power in light games; may stutter at scene changes.",
+                "The GPU prefers its most efficient clock. No saving was measured in the one game tested; may stutter at scene changes.",
               )}
               checked={gpuEfficiency.enabled}
               onChange={(enabled: boolean) =>

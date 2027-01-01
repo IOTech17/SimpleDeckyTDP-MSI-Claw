@@ -110,6 +110,10 @@ def on_tdp_control_changed(enabled):
   if enabled:
     ensure_custom_profile()
   elif msi_wmi.get_platform_profile() == msi_wmi.CUSTOM_PROFILE:
+    # The MSI mode sets its own limit in one RAPL domain only; the last TDP left
+    # in the other one would still cap it.
+    import cpu_utils
+    cpu_utils.release_msi_power_limits()
     msi_wmi.set_platform_profile(get_settings().get('platformProfile') or DEFAULT_FIRMWARE_PROFILE)
 
 

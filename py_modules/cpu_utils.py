@@ -193,6 +193,8 @@ def set_cpu_boost(enabled = True):
     return False
 
 def supports_smt():
+  if device_utils.is_msi_claw_8_ex_ai():
+    return False  # no HyperThreading; see set_smt
   try:
     if os.path.exists(SMT_PATH):
       with open(SMT_PATH, 'r') as file:
@@ -205,6 +207,8 @@ def supports_smt():
   return False
 
 def set_smt(enabled = True):
+  if device_utils.is_msi_claw_8_ex_ai():
+    return True  # bringing CPUs back online has hung the kernel on this device
   try:
     # SMT_PATH is identical for both AMD and Intel
     if os.path.exists(SMT_PATH):
@@ -547,6 +551,12 @@ def set_msi_power_limits(tdp):
   if applied:
     claw_features.record_applied_tdp(tdp)
   return applied
+
+def release_msi_power_limits():
+  """Raise both RAPL domains to the device's maximum TDP."""
+  maximum = claw_tdp_range()[1] * MICROWATTS_PER_WATT
+  write_rapl_domain(MSI_MMIO_PL1_PATH, MSI_MMIO_PL2_PATH, maximum, maximum)
+  write_rapl_domain(MSI_MSR_PL1_PATH, MSI_MSR_PL2_PATH, maximum, maximum, log_errors=False)
 
 def execute_tdp_command(tdp, tdp_path):
   if device_utils.is_msi_claw_8_ex_ai():

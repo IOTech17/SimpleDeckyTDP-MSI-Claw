@@ -190,6 +190,24 @@ class PlatformProfileTest(FakeClaw):
     self.assertEqual(self.read(self.profile_dir, 'profile'), 'custom')
     claw_features.on_tdp_control_changed(False)
     self.assertEqual(self.read(self.profile_dir, 'profile'), 'performance')
+    # The last TDP must not stay in force under the MSI mode.
+    for path in (cpu_utils.MSI_MMIO_PL1_PATH, cpu_utils.MSI_MSR_PL1_PATH, cpu_utils.MSI_MSR_PL2_PATH):
+      self.assertEqual(cpu_utils.read_sysfs_int(path), cpu_utils.claw_tdp_range()[1] * 1_000_000)
+
+  def test_smt_is_never_written(self):
+    path = os.path.join(self.tmp, 'smt')
+    stubs.write(path, 'on')
+    with mock.patch.object(cpu_utils, 'SMT_PATH', path):
+      self.assertFalse(cpu_utils.supports_smt())
+      cpu_utils.set_smt(False)
+    self.assertEqual(self.read(path), 'on')
+
+  def test_options_without_effect_are_hidden(self):
+    import advanced_options
+    with mock.patch.object(advanced_options, 't', lambda key, text: text):
+      names = {option['statePath'] for option in advanced_options.get_default_options()}
+    self.assertIn('forceDisableTdpOnResume', names)
+    self.assertFalse(names & {'maxTdpOnResume', 'forceDisableSuspendActions'})
 
   def test_reenabling_tdp_control_takes_custom_without_false_conflict(self):
     cpu_utils.set_msi_power_limits(15)
