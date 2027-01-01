@@ -246,6 +246,7 @@ class FakeReader:
     self.stopped = True
 
   path = None
+  without_hitch = None
 
   def clean_up(self, keep=None):
     pass
@@ -435,6 +436,40 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
     self.autotune.set_target('123', None)
     self.assertEqual((self.autotune.tuner.phase, self.applied[-1]), (COMPARE, 25))
 
+  async def test_a_stuck_frame_does_not_raise_the_target_tdp(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.autotune.set_target('123', 60)
+    reader = self.autotune.reader
+    reader.fps = 90
+    self.play(20)
+    before = self.applied[-1]
+    self.assertLess(before, 25)
+    reader.fps = 60
+    self.play(6)
+    reader.fps, reader.without_hitch = 54, 60
+    self.play(claw_autotune.MAX_HITCHES)
+    self.assertEqual(self.applied[-1], before)
+    self.play(10)  # no longer a single hitch
+    self.assertGreater(self.applied[-1], before)
+
+  async def test_a_slow_second_with_a_stuck_frame_still_raises(self):
+    self.request(25)
+    self.autotune.set_enabled(True)
+    self.autotune.set_game('123')
+    self.autotune.set_target('123', 60)
+    reader = self.autotune.reader
+    reader.fps = 90
+    self.play(20)
+    before = self.applied[-1]
+    self.assertLess(before, 25)
+    reader.fps = 60
+    self.play(6)
+    reader.fps, reader.without_hitch = 48, 52
+    self.play(4)
+    self.assertGreater(self.applied[-1], before)
+
   async def test_loop_runs_and_ends(self):
     with mock.patch.object(claw_autotune, 'SAMPLE_S', 0):
       self.request(25)
@@ -518,6 +553,14 @@ class FpsReaderTests(unittest.TestCase):
     reader.clean_up()
     self.assertEqual(self.sent[-1], claw_fps.STOP)
     self.assertCountEqual(os.listdir(self.home), [os.path.basename(path) for path in (old, next_game)])
+
+  def test_tells_a_stuck_frame_from_a_slow_second(self):
+    rate = claw_fps.FpsReader._rate_without_hitch
+    self.assertIsNone(rate([16.7] * 60))
+    self.assertAlmostEqual(rate([16.7] * 55 + [90]), 1000 / 16.7)
+    self.assertIsNone(rate([16.7] * 30 + [90] * 5))
+    self.assertIsNone(rate([22] * 45))
+    self.assertIsNone(rate([300, 320, 280]))
 
   def test_does_not_trust_the_file(self):
     reader = claw_fps.FpsReader(self.home)

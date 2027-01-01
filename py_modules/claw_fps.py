@@ -20,6 +20,7 @@ import os
 import re
 import socket
 import stat
+import statistics
 import struct
 import time
 
@@ -50,6 +51,10 @@ MAX_LOG_BYTES = 5_000_000
 CLEAN_UP_S = 3
 MAX_READ_BYTES = 1_000_000
 MAX_FRAMETIME_MS = 10_000
+# A hitch: at most this many frames in a read, each this long.
+HITCH_FRAMES = 2
+HITCH_MS = 60
+HITCH_RATIO = 3
 # Our current log, so a plugin that was killed can take it back.
 LOG_SETTING = 'clawFpsLog'
 
@@ -95,6 +100,15 @@ class FpsReader:
     self._position = 0
     self._last_rows = 0.0
     self._restart = False
+    self.without_hitch = None  # see _rate_without_hitch, for the last read
+
+  @staticmethod
+  def _rate_without_hitch(frametimes):
+    """The rate of the other frames when one or two were stuck, else None."""
+    limit = max(HITCH_MS, HITCH_RATIO * statistics.median(frametimes))
+    normal = [frametime for frametime in frametimes if frametime <= limit]
+    stuck = len(frametimes) - len(normal)
+    return 1000 * len(normal) / sum(normal) if 0 < stuck <= HITCH_FRAMES else None
 
   def _logs(self):
     return [path for path in glob.glob(os.path.join(self.directory, 'mangoapp_*.csv'))
@@ -190,7 +204,9 @@ class FpsReader:
       self._find_log()
     frametimes = self._read_frametimes() if self.path else []
     now = time.monotonic()
+    self.without_hitch = None
     if frametimes:
+      self.without_hitch = self._rate_without_hitch(frametimes)
       self._last_rows = now
       if self._owned and self._position > MAX_LOG_BYTES:
         self._rotate()
