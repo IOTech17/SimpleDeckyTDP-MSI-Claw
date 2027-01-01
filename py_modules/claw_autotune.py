@@ -588,6 +588,7 @@ class Autotune:
       return
     if self._silent >= BLIND_S:
       self._silent = 0
+      decky_plugin.logger.info(f'{__name__} frame rate is back')
       tuner.settle()
       self._apply()
       return
