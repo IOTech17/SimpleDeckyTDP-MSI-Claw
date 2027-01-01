@@ -2,9 +2,10 @@
 
 In Game Mode gamescope sends every frame of the focused game to mangoapp, even
 when the overlay is hidden. mangoapp writes one row per frame to
-~/mangoapp_<date>.csv while logging is on, and logging is switched through its
-control socket. Protocol and file format: MangoHud src/control.cpp and
-src/logging.cpp.
+~/mangoapp_<date>.csv while logging is on. Logging is switched through its
+message queue, as mangohudctl does. Its control socket is only the fallback: it
+goes deaf when mangoapp reads its configuration again. Protocol and file format:
+MangoHud src/app/mangoapp_proto.h, src/control.cpp and src/logging.cpp.
 
 The plugin runs as root and this directory belongs to the user, so nothing in
 it is trusted: links, pipes and devices are not opened, and each read is limited.
@@ -19,11 +20,23 @@ import os
 import re
 import socket
 import stat
+import struct
 import time
+
+try:
+  import ctypes
+except ImportError:  # left out of some bundled Pythons
+  ctypes = None  # type: ignore[assignment]
 
 import decky_plugin
 from plugin_settings import get_saved_settings, set_setting
 
+START, STOP = 1, 2  # log_session in the message, logging=1 / logging=0 on the socket
+QUEUE_KEY = -1      # mangoapp's own key: its ftok() names a file that does not exist
+# mangoapp_ctrl_msgid1_v1: queue type 2, message type, version, no_display,
+# log_session, log_session_name, reload_config. Zero means "no change".
+CONTROL_MESSAGE = struct.Struct('=qIIBB64sB')
+IPC_NOWAIT = 0o4000
 CONTROL_SOCKET = '\0mangohud'
 SOCKET_TIMEOUT_S = 0.5
 # No new frames for this long: ask again (mangoapp restarted, or Steam reloaded
@@ -41,8 +54,26 @@ MAX_FRAMETIME_MS = 10_000
 LOG_SETTING = 'clawFpsLog'
 
 
-def _send(command):
-  """Send one control command. Returns False when mangoapp is not running."""
+def _send_to_queue(action):
+  if ctypes is None:
+    return False
+  try:
+    libc = ctypes.CDLL(None, use_errno=True)
+    queue = libc.msgget(ctypes.c_int(QUEUE_KEY), 0)  # never creates one
+    if queue == -1:
+      return False
+    message = CONTROL_MESSAGE.pack(2, 1, 1, 0, action, b'', 0)
+    size = ctypes.c_size_t(len(message) - 8)  # without the queue type
+    return libc.msgsnd(queue, message, size, IPC_NOWAIT) == 0
+  except (OSError, AttributeError):
+    return False
+
+
+def _send(action):
+  """Start or stop mangoapp's log. Returns False when it cannot be reached."""
+  if _send_to_queue(action):
+    return True
+  command = b':logging=1;' if action == START else b':logging=0;'
   try:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
       client.settimeout(SOCKET_TIMEOUT_S)
@@ -98,12 +129,12 @@ class FpsReader:
       self.clean_up()
       return
     self.path = None
-    _send(b':logging=1;')
+    _send(START)
 
   def _rotate(self):
     """Stop the log. The next read starts a new one: file names have a
     resolution of one second, so doing both now would reopen the same file."""
-    _send(b':logging=0;')
+    _send(STOP)
     if self.path:
       self._finished.add(self.path)
     self.path = None
@@ -114,7 +145,7 @@ class FpsReader:
     clean_up() again after CLEAN_UP_S."""
     if self._owned:
       self._find_log()
-      _send(b':logging=0;')
+      _send(STOP)
       self.clean_up()
     self._owned = False
     self.path = None
@@ -154,7 +185,7 @@ class FpsReader:
     """Average frame rate since the last call, or None without new frames."""
     if self._restart:
       self._restart = False
-      _send(b':logging=1;')
+      _send(START)
     if self._owned:
       self._find_log()
     frametimes = self._read_frametimes() if self.path else []

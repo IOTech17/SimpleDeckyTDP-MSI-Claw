@@ -1,7 +1,9 @@
 """Tests for Autotune: the search, its frame-rate source and the TDP override."""
 import asyncio
+import ctypes
 import os
 import shutil
+import socket
 import tempfile
 import unittest
 from unittest import mock
@@ -450,6 +452,37 @@ class AutotuneTests(unittest.IsolatedAsyncioTestCase):
 HEADER = 'os,cpu,gpu,ram,kernel,driver,cpuscheduler\nBazzite,CPU,GPU,1,7,Mesa,none\nfps,frametime,cpu_load\n'
 
 
+class ControlTests(unittest.TestCase):
+  def test_message_reaches_a_real_queue(self):
+    libc = ctypes.CDLL(None, use_errno=True)
+    key = 0x5d7d0000 | (os.getpid() & 0xffff)
+    with mock.patch.object(claw_fps, 'QUEUE_KEY', key):
+      self.assertFalse(claw_fps._send_to_queue(claw_fps.START))
+      queue = libc.msgget(key, 0o1600)
+      if queue == -1:
+        self.skipTest('no message queues here')
+      try:
+        self.assertTrue(claw_fps._send(claw_fps.STOP))
+        buffer = ctypes.create_string_buffer(1024)
+        self.assertEqual(libc.msgrcv(queue, buffer, ctypes.c_size_t(1016), ctypes.c_long(2), 0o4000), 75)
+        self.assertEqual(buffer.raw[:18], bytes([2] + 7 * [0] + [1, 0, 0, 0, 1, 0, 0, 0] + [0, claw_fps.STOP]))
+        self.assertEqual(buffer.raw[18:83], bytes(65))
+      finally:
+        libc.msgctl(queue, 0, None)
+
+  def test_falls_back_to_the_socket(self):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+      name = f'\0sdtdp-test-{os.getpid()}'
+      server.bind(name)
+      server.listen(1)
+      with mock.patch.object(claw_fps, 'CONTROL_SOCKET', name), \
+           mock.patch.object(claw_fps, '_send_to_queue', lambda action: False):
+        self.assertTrue(claw_fps._send(claw_fps.START))
+      client, _ = server.accept()
+      with client:
+        self.assertEqual(client.recv(64), b':logging=1;')
+
+
 class FpsReaderTests(unittest.TestCase):
   def setUp(self):
     self.home = tempfile.mkdtemp(prefix='sdtdp-fps-')
@@ -472,7 +505,7 @@ class FpsReaderTests(unittest.TestCase):
     old = self.log('mangoapp_2026-01-01_00-00-00.csv', HEADER, age=100)
     reader = claw_fps.FpsReader(self.home)
     reader.start()
-    self.assertEqual(self.sent, [b':logging=1;'])
+    self.assertEqual(self.sent, [claw_fps.START])
     self.assertIsNone(reader.read())
     new = self.log('mangoapp_2026-01-02_00-00-00.csv', HEADER + '100,10,1\n50,20,1\n33')
     self.assertAlmostEqual(reader.read(), 2000 / 30)
@@ -483,7 +516,7 @@ class FpsReaderTests(unittest.TestCase):
     self.log('mangoapp_2026-01-02_00-00-00_summary.csv', 'x')  # written late
     next_game = self.log('mangoapp_2026-01-03_00-00-00.csv', HEADER)
     reader.clean_up()
-    self.assertEqual(self.sent[-1], b':logging=0;')
+    self.assertEqual(self.sent[-1], claw_fps.STOP)
     self.assertCountEqual(os.listdir(self.home), [os.path.basename(path) for path in (old, next_game)])
 
   def test_does_not_trust_the_file(self):
@@ -515,10 +548,10 @@ class FpsReaderTests(unittest.TestCase):
     killed.read()
     reader = claw_fps.FpsReader(self.home)
     reader.start()
-    self.assertEqual(self.sent[-1], b':logging=0;')
+    self.assertEqual(self.sent[-1], claw_fps.STOP)
     self.assertEqual(os.listdir(self.home), [])
     reader.read()
-    self.assertEqual(self.sent[-1], b':logging=1;')
+    self.assertEqual(self.sent[-1], claw_fps.START)
     self.log('mangoapp_2026-01-02_00-00-09.csv', HEADER + '100,10,1\n')
     self.assertAlmostEqual(reader.read(), 100)
 
@@ -527,7 +560,7 @@ class FpsReaderTests(unittest.TestCase):
     self.log('mangoapp_2026-01-02_00-00-00_summary.csv', 'x')
     reader = claw_fps.FpsReader(self.home)
     reader.start()
-    self.assertEqual(self.sent, [b':logging=1;'])
+    self.assertEqual(self.sent, [claw_fps.START])
     reader.stop()
     self.assertEqual(os.listdir(self.home), [])
 
@@ -554,9 +587,9 @@ class FpsReaderTests(unittest.TestCase):
     first = self.log('mangoapp_2026-01-02_00-00-00.csv', HEADER + '100,10,1\n')
     with mock.patch.object(claw_fps, 'MAX_LOG_BYTES', 10):
       self.assertAlmostEqual(reader.read(), 100)
-    self.assertEqual(self.sent[-1], b':logging=0;')
+    self.assertEqual(self.sent[-1], claw_fps.STOP)
     self.assertIsNone(reader.read())
-    self.assertEqual(self.sent[-1], b':logging=1;')
+    self.assertEqual(self.sent[-1], claw_fps.START)
     self.log('mangoapp_2026-01-02_00-00-05.csv', HEADER + '50,20,1\n')
     self.assertAlmostEqual(reader.read(), 50)
     self.assertFalse(os.path.exists(first))
@@ -569,7 +602,7 @@ class FpsReaderTests(unittest.TestCase):
     reader._last_rows -= claw_fps.RETRY_S + 1
     reader.read()
     reader.read()
-    self.assertEqual(self.sent, [b':logging=1;', b':logging=0;', b':logging=1;'])
+    self.assertEqual(self.sent, [claw_fps.START, claw_fps.STOP, claw_fps.START])
     reader.stop()
     self.assertFalse(os.path.exists(path))
 
