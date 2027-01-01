@@ -11,6 +11,8 @@
   "CPU_GOVERNOR_SIMPLE_LABEL": "Power Governor",
   "CPU_EPP_LABEL": "CPU Energy Performance Preference",
   "CPU_EPP_SIMPLE_LABEL": "Energy Performance Preference",
+  "CPU_EPP_UNUSED": "Energy Performance Preference has no effect while the governor is Performance.",
+  "CPU_EPP_POWER_DESC": "Uses the least power, but can slow down games that need the CPU.",
   "SYSTEM_INFO_TITLE": "System Info",
   "SYSTEM_INFO_SYSTEM_LANGUAGE": "System Language",
   "SYSTEM_INFO_INSTALLED_VERSION": "Installed Version",

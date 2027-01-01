@@ -79,6 +79,7 @@ WARN_BUSY = 97           # GPU at its limit: this busy (%) and slowed by the pow
 WARN_S = 2               # ... for this long: 1 W more before the rate falls
 MAX_EXTRA_W = 2          # most power added that way
 SPARE_BUSY = 90          # less busy than this and not slowed: power is not the problem
+UNUSED_W = 2.5           # the chip uses this much less than its TDP: the same, whatever the GPU's load
 SPARE_S = 3
 PROBE_JUDGED_S = 15      # falling short this soon after a try: the try failed
 
@@ -147,7 +148,7 @@ class Tuner:
     self.finished = True
     self._hold()
 
-  def add(self, fps, busy=None, limited=None):
+  def add(self, fps, busy=None, limited=None, watts=None):
     if self.settling > 0:
       self.settling -= 1
       return
@@ -229,8 +230,8 @@ class TargetTuner:
 
   A game capped at the target shows no surplus when it has power to spare, so
   at the target it tries 1 W less now and then, and takes it back if the rate
-  falls. The GPU's load says when not to try, when to add power early, and when
-  more power would not help."""
+  falls. The GPU's load says when not to try and when to add power early. That and
+  the power really used say when more would not help: the CPU holds the game back."""
 
   phase = TARGET
   learning = True   # never done: no bursts on top of the TDP it chose
@@ -258,6 +259,7 @@ class TargetTuner:
     self.limited_s = 0         # seconds in a row with the GPU at its limit
     self.spare_s = 0           # seconds in a row with power to spare
     self.seen_limit = False    # the limit signal works on this system
+    self.unused = False        # the chip leaves part of its TDP unused
     self._set_tdp(self.ceiling)
 
   def settle(self, samples=SETTLE_SAMPLES):
@@ -271,12 +273,14 @@ class TargetTuner:
     self.changed_at = self.clock()
     self.settle()
 
-  def _watch_gpu(self, busy, limited):
+  def _watch_power(self, busy, limited, watts):
     known = busy is not None and limited is not None
     at_limit = known and limited and busy >= WARN_BUSY
     self.seen_limit = self.seen_limit or at_limit
     self.limited_s = self.limited_s + 1 if at_limit else 0
-    self.spare_s = self.spare_s + 1 if known and not limited and busy < SPARE_BUSY else 0
+    self.unused = watts is not None and not limited and self.tdp - watts > UNUSED_W
+    idle = known and not limited and busy < SPARE_BUSY
+    self.spare_s = self.spare_s + 1 if idle or self.unused else 0
 
   def _probe_failed(self):
     """Was 1 W less tried just now? Then wait longer before the next try."""
@@ -286,13 +290,13 @@ class TargetTuner:
     self.probed_at = None
     return failed
 
-  def add(self, fps, busy=None, limited=None):
-    self._watch_gpu(busy, limited)
+  def add(self, fps, busy=None, limited=None, watts=None):
+    self._watch_power(busy, limited, watts)
     if self.settling > 0:
       self.settling -= 1
       return
     share = fps / self.target
-    spare = self.seen_limit and self.spare_s > 0
+    spare = (self.seen_limit or self.unused) and self.spare_s > 0
     if self.limited_s >= WARN_S and TARGET_LOW <= share <= CAPPED and not self.loading \
         and self.extra < MAX_EXTRA_W and self.tdp < self.ceiling:
       self.extra += 1
@@ -444,6 +448,7 @@ class Autotune:
     self.tuner = None
     self.reader = None
     self.gpu = None
+    self.power = None
     self.task = None
     self._saved = None
     self._hitches = 0
@@ -495,6 +500,7 @@ class Autotune:
       self._report = _Report()
       self.reader = FpsReader()
       self.gpu = claw_gpu.LoadReader()
+      self.power = claw_gpu.PowerReader()
       self.reader.start()
       self.task = asyncio.get_running_loop().create_task(self._loop())
       if apply:
@@ -601,9 +607,10 @@ class Autotune:
       self._report = _Report()
     before = (tuner.tdp, tuner.learning)
     busy, limited = self.gpu.read()
+    watts = self.power.read()
     if self._is_hitch(fps, limited):
       return
-    tuner.add(fps, busy, limited)
+    tuner.add(fps, busy, limited, watts)
     if (tuner.tdp, tuner.learning) != before:
       if tuner.learning != before[1]:
         decky_plugin.logger.info(f'{__name__} {tuner.phase}: {tuner.good} W of {tuner.ceiling} W')

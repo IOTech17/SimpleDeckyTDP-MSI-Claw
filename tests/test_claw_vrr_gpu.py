@@ -279,5 +279,22 @@ class LoadReaderTests(unittest.TestCase):
       self.assertEqual(claw_gpu.LoadReader().read(), (None, None))
 
 
+class PowerReaderTests(unittest.TestCase):
+  def test_watts_between_two_reads(self):
+    directory = tempfile.mkdtemp(prefix='sdtdp-rapl-')
+    self.addCleanup(shutil.rmtree, directory, True)
+    path = os.path.join(directory, 'energy_uj')
+    now = 100.0
+    with mock.patch.object(claw_gpu, 'ENERGY_PATH', path), \
+        mock.patch.object(claw_gpu.time, 'monotonic', lambda: now):
+      reader = claw_gpu.PowerReader()
+      self.assertIsNone(reader.read())  # no such file
+      # First read, 14 W, counter wrapped, 20 W, counter standing still.
+      for energy, watts in ((50e6, None), (64e6, 14), (1e6, None), (21e6, 20), (21e6, None)):
+        stubs.write(path, str(int(energy)))
+        self.assertEqual(reader.read(), watts)
+        now += 1
+
+
 if __name__ == '__main__':
   unittest.main()

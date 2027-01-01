@@ -193,10 +193,10 @@ class GpuSignalTests(unittest.TestCase):
     tuner._set_tdp(tdp)
     return tuner
 
-  def feed(self, tuner, seconds, fps, busy, limited):
+  def feed(self, tuner, seconds, fps, busy, limited, watts=None):
     for _ in range(seconds):
       tuner.clock.now += 1
-      tuner.add(fps, busy, limited)
+      tuner.add(fps, busy, limited, watts)
     return tuner.tdp
 
   def test_adds_power_before_the_rate_falls(self):
@@ -218,6 +218,21 @@ class GpuSignalTests(unittest.TestCase):
     tuner = self.tuner()
     self.feed(tuner, 1, 60, 99, True)
     self.assertEqual(self.feed(tuner, 60, 45, 60, False), 16)
+
+  def test_no_power_when_the_chip_does_not_use_it(self):
+    # The CPU holds the game back: the GPU looks busy, the TDP is not used up.
+    for limited in (False, None):
+      self.assertEqual(self.feed(self.tuner(), 60, 50, 95, limited, 12), 16)
+    tuner = self.tuner()
+    for _ in range(60):  # nearly all of it used
+      self.feed(tuner, 1, 50, 95, False, tuner.tdp - 1)
+    self.assertEqual(tuner.tdp, 25)
+    self.assertEqual(self.feed(self.tuner(), 60, 50, 99, True, 12), 25)
+
+  def test_power_again_once_the_chip_uses_it(self):
+    tuner = self.tuner()
+    self.feed(tuner, 60, 50, 95, False, 12)
+    self.assertGreater(self.feed(tuner, 3, 50, 99, True, 16), 16)
 
   def test_a_signal_never_seen_is_not_trusted(self):
     self.assertEqual(self.feed(self.tuner(), 60, 45, 60, False), 25)

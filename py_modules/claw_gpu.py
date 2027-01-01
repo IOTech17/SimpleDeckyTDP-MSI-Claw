@@ -5,7 +5,8 @@ The xe driver offers a power profile per GPU engine group: "base" or
 Only gt0 (graphics) is touched; gt1 is the media engine. sysfs resets at boot,
 so claw_features.apply_saved writes the saved choice again.
 
-LoadReader tells Autotune whether the GPU has power to spare.
+LoadReader tells Autotune whether the GPU has power to spare, PowerReader how much
+the chip uses.
 """
 import glob
 import os
@@ -17,6 +18,8 @@ GT_GLOB = '/sys/class/drm/card[0-9]*/device/tile0/gt0'
 # With power to spare the GPU boosts to its top clock and can touch the power limit
 # there. Short of power it is held well below: about 1000 of 2300 MHz in a game.
 SLOW_SHARE = 0.7
+ENERGY_PATH = '/sys/devices/virtual/powercap/intel-rapl/intel-rapl:0/energy_uj'
+MIN_WATTS = 2  # the running chip never uses less: the counter stands still
 POWER_PROFILE_GLOB = f'{GT_GLOB}/freq0/power_profile'
 BASE = 'base'
 POWER_SAVING = 'power_saving'
@@ -101,3 +104,23 @@ class LoadReader:
     if limited and not 0 < int(clock) < SLOW_SHARE * int(top):
       return busy, None  # boosting into the limit, or asleep: says nothing
     return busy, limited
+
+
+class PowerReader:
+  """Mean package power in watts since the last read."""
+
+  def __init__(self):
+    self._last = None  # (time in s, energy in uJ)
+
+  def read(self):
+    try:
+      with open(ENERGY_PATH) as file:
+        now = (time.monotonic(), int(file.read()))
+    except (OSError, ValueError):
+      self._last = None
+      return None
+    before, self._last = self._last, now
+    if not before or now[0] <= before[0]:
+      return None
+    watts = (now[1] - before[1]) / (now[0] - before[0]) / 1e6  # negative when the counter wrapped
+    return watts if watts >= MIN_WATTS else None
