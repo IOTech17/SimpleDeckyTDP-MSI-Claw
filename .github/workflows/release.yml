@@ -84,7 +84,7 @@ jobs:
       - run: ls -R /tmp/artifacts
 
       - name: publish to github release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             /tmp/artifacts/SimpleDeckyTDP/simpledeckytdp-msi-claw.zip
@@ -94,6 +94,6 @@ jobs:
           draft: true
           fail_on_unmatched_files: true
           generate_release_notes: false
-          prerelease: contains(github.ref, 'pre')
+          prerelease: ${{ contains(github.ref, 'pre') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
